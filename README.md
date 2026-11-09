@@ -29,7 +29,7 @@ It pairs an adaptive multi-pane Jetpack Compose workspace with an isolated nativ
 
 Building a responsive, self-contained LilyPond IDE on modern Android presents several platform and domain constraints:
 
-- **Android 10+ `W^X` Execution Restrictions:** Modern Android enforces Write-XOR-Execute (`W^X`), preventing apps from unpacking executables into writable app storage (`filesDir`) and invoking `execve()`. Executing a native compiler subprocess requires packaging it so Android's `PackageManager` extracts and marks it executable inside read-only `nativeLibraryDir`.
+- **Android `W^X` Execution Restrictions (Android 11+ / `minSdk = 30`):** Android 11+ strictly enforces SELinux Write-XOR-Execute (`W^X`), preventing apps from unpacking executables into writable app storage (`filesDir`) and invoking `execve()`. Executing a native compiler subprocess requires packaging it so Android's `PackageManager` extracts and marks it executable inside read-only `nativeLibraryDir`.
 - **Toolchain Size & Ghostscript Overhead:** Desktop LilyPond installations pull in Ghostscript (to convert PostScript to PDF), Guile Scheme, Pango, Cairo, Fontconfig, FreeType, Python utilities, and documentation—easily exceeding hundreds of megabytes and complicating NDK cross-compilation across `arm64-v8a` and `x86_64`.
 - **Native Memory Leaks in Long-Lived Processes:** Embedding a C++/Guile compiler directly into the Android app process via JNI risks native heap fragmentation, leaked global state across compilations, and full-app crashes if the compiler aborts.
 - **Point-and-Click Interactivity vs. Export Hygiene:** Authoring requires fast (`< 50 ms`) bidirectional mapping between engraved noteheads in the PDF preview (`textedit://file.ly:line:char:col`) and cursor positions in the code editor, whereas exported PDFs for printing or sharing must be stripped of internal `textedit://` URI link boxes.
@@ -125,7 +125,9 @@ frog-pond/
 │       └── kotlin/com/frogpond/compiler/LilyPondCompilerService.kt
 ├── docker/lilypond-ndk/          # Ubuntu 24.04 + Android NDK r27c cross-compilation container
 ├── scripts/build-lilypond-ndk.sh # Cross-compiles stripped liblilypond.so & runtime archive
-└── plans/frogpond-design-plan.md # Full architecture specification, guardrails & roadmap
+└── plans/                        # Design plan & dated engineering handoff briefs
+    ├── frogpond-design-plan.md
+    └── 2026-11-09-android11-jetpack-handoff.md
 ```
 
 ---
