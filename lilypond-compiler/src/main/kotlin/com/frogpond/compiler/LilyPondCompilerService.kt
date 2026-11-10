@@ -214,9 +214,14 @@ class LilyPondCompilerService(
       mainFileName,
     )
 
+    // Redirect merged stdout/stderr to a log file instead of a pipe: OS pipe buffers are ~64 KB, so a
+    // verbose compiler would otherwise block on write() while we sit in waitFor() until the timeout.
+    val logFile = File(scoreDir, "$scoreSlug.compile.log")
+    logFile.delete()
     val pb = ProcessBuilder(command)
       .directory(scoreDir)
       .redirectErrorStream(true)
+      .redirectOutput(ProcessBuilder.Redirect.to(logFile))
 
     val env = pb.environment()
     env["LILYPOND_DATADIR"] = runtimeDir.absolutePath
@@ -228,6 +233,7 @@ class LilyPondCompilerService(
     val finished = process.waitFor(timeoutSeconds, TimeUnit.SECONDS)
     if (!finished) {
       process.destroyForcibly()
+      logFile.delete()
       val elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNs)
       return@withContext LilyPondCompileResult(
         success = false,
@@ -250,7 +256,8 @@ class LilyPondCompilerService(
       )
     }
 
-    val outputText = process.inputStream.bufferedReader().use { it.readText() }
+    val outputText = if (logFile.isFile) logFile.readText() else ""
+    logFile.delete()
     val exitCode = process.exitValue()
     val elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNs).coerceAtLeast(1L)
 

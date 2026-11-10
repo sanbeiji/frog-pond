@@ -15,7 +15,7 @@ Musicians, composers, and arrangers lack a modern, offline-capable LilyPond shee
 - **Lean Storage Footprint (< 50 MB Compressed Download / < 120 MB Installed):** Strip all debug symbols (`llvm-strip --strip-unneeded`), exclude Ghostscript, Python utilities, and documentation, and bundle only the Cairo-enabled native libraries, core `.scm`/`.ly` runtime scripts, Emmentaler notation fonts, and 3 base text fonts (Serif, Sans, Mono).
 - **Local Auto-Save vs. Intentional Cloud Commit:** Local file edits auto-save automatically (debounced at 1,000 ms and on lifecycle/window pause) to prevent data loss. Committing to the user's `FrogPondScores` GitHub repository (`main` branch) is always an explicit, user-triggered action.
 - **Non-Destructive, Verified AI Edits:** AI-generated LilyPond code must never overwrite the user's buffer directly. All AI outputs must first pass a silent background native compile check (with up to 3 automatic self-correction retries using compiler `stderr` diagnostics) and then be presented in a **Diff View (Accept / Reject)** alongside a live candidate PDF/MIDI preview.
-- **Bring-Your-Own-Key (BYOK) Security:** User-supplied API keys (starting with Gemini, extensible to other providers) and GitHub OAuth/PAT tokens must be encrypted at rest using Android Keystore (`EncryptedSharedPreferences` / Jetpack DataStore + Tink).
+- **Bring-Your-Own-Key (BYOK) Security:** User-supplied API keys (starting with Gemini, extensible to other providers) and GitHub OAuth/PAT tokens must be encrypted at rest using **Jetpack DataStore + Android Keystore** (`AES/GCM/NoPadding` key held in the Keystore, or Tink). Do not use `EncryptedSharedPreferences` (`androidx.security:security-crypto`), which is deprecated.
 
 ---
 
@@ -43,7 +43,7 @@ Musicians, composers, and arrangers lack a modern, offline-capable LilyPond shee
 
 ### Phase 2: Native LilyPond NDK Cross-Compilation & Packaging (`:lilypond-compiler` module)
 1. **Dockerized Cross-Compilation Pipeline (`arm64-v8a` & `x86_64`):**
-   - Adapt the proven `termux-packages` build scripts to cross-compile **GNU LilyPond 2.24+** with `-dbackend=cairo` and its core native dependencies (`libguile`, `libcairo`, `libpango`, `libfontconfig`, `libfreetype`, `libharfbuzz`, `libglib`) against the Android NDK.
+   - Adapt `termux-packages`-style NDK cross-compilation to build **GNU LilyPond** with `-dbackend=cairo` (**unverified assumptions, see [`2026-11-09-upstream-lilypond-crossbuild.md`](2026-11-09-upstream-lilypond-crossbuild.md): no Termux LilyPond recipe was found, only Guile; and the Cairo backend appears to exist only in the 2.25.x development series, not stable 2.24**) and its core native dependencies (`libguile`, `libcairo`, `libpango`, `libfontconfig`, `libfreetype`, `libharfbuzz`, `libglib`) against the Android NDK.
    - Strip unneeded symbols (`llvm-strip --strip-unneeded`) and package the executable as `liblilypond.so` along with dependent `.so` files inside `jniLibs/arm64-v8a/` and `jniLibs/x86_64/` with `android:extractNativeLibs="true"` in `AndroidManifest.xml` (complying with Android 10+ `W^X` security enforcement).
 2. **Runtime Asset Extractor & Subprocess Runner (`LilyPondCompilerService`):**
    - Bundle a compressed archive (`lilypond-data.tar.zst`) in APK `assets/` containing Emmentaler `.otf` notation fonts, base text fonts, `.scm` scripts, and `.ly` init files; unpack once on first launch (or version upgrade) into `context.filesDir/lilypond-runtime/`.
@@ -76,7 +76,7 @@ Musicians, composers, and arrangers lack a modern, offline-capable LilyPond shee
 
 ### Phase 5: Self-Correcting AI Composition Assistant (`:feature-ai` module)
 1. **BYOK Provider Architecture (`AiComposerService`):**
-   - Implement an extensible `AiComposerService` interface with a default **Gemini API** implementation (`com.google.ai.client.generativeai` / REST client) configured via an optional API key in Settings (encrypted via Android Keystore).
+   - Implement an extensible `AiComposerService` interface with a default **Gemini API** implementation (`com.google.ai.client.generativeai` / REST client) configured via an optional API key in Settings (stored in Jetpack DataStore, encrypted with an Android Keystore key).
    - Observe network state via `ConnectivityManager` to automatically disable/grey out AI actions when offline.
 2. **Three Core Composition Modes:**
    - **Range / Selection Transform:** Sends the full score for musical context (key, time signature, `\relative` base octave) along with the target line numbers (e.g., *"Harmonize lines 32–34 up a third"*) and replaces only the target span.
@@ -94,3 +94,14 @@ Musicians, composers, and arrangers lack a modern, offline-capable LilyPond shee
    - Check for `FrogPondScores` on the authenticated user's GitHub account; if missing, offer one-tap creation (`POST /user/repos`).
    - When the user triggers **"Commit to GitHub"**, upload blobs for `<score-slug>/<score-slug>.ly`, any `parts/*.ly` files, `<score-slug>.pdf`, and `<score-slug>.midi`, create a Git Tree (`POST /repos/{owner}/FrogPondScores/git/trees`), create a commit (`POST /git/commits`), and fast-forward `refs/heads/main` in a single atomic operation.
    - Support listing and pulling existing score folders from `FrogPondScores` onto a new device.
+
+
+---
+
+## Backlog (Unscheduled)
+
+Items raised during testing that are deliberately not in a phase yet. Pull them into a phase when scheduling.
+
+- **Rename a score (best done alongside Phase 6).** Renaming must update, together: the score folder (`FrogPondScores/<slug>/`), the main `<slug>.ly` file name, the generated `<slug>.pdf` / `<slug>.midi`, `project.json` (`mainFileName`; `id` stays stable), and any `\include` paths in parts that name the main file. Reject slugs that collide with an existing score. Once GitHub sync exists, a rename must be committed as a delete of the old path plus an add of the new one in the same Git Trees commit so history is not orphaned. Touch points: `ScoreStorage`, `DefaultDataRepository`, the Library/Workspace UI.
+- **Auto-close brackets as you type.** Phase 3 listed auto-matching braces; only the Quick-Symbol pairs (`{`, `<`, `<<`, wrap-selection) exist so far.
+- **Beaming and richer engraving in the preview** (beams, slurs, ties, dynamics, key signatures, chords) come for free with the upstream LilyPond build; do not add them to the stand-in `lilypond_cairo_driver.cpp`.

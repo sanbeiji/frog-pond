@@ -6,7 +6,11 @@ plugins {
 
 android {
   namespace = "com.frogpond.editor"
-  compileSdk = 37
+  compileSdk {
+    version = release(37) {
+      minorApiLevel = 0
+    }
+  }
   defaultConfig {
     applicationId = "com.frogpond.editor"
     minSdk = 30

@@ -1,82 +1,120 @@
 package com.frogpond.editor.data
 
 import com.frogpond.compiler.LilyPondCompilerService
+import com.frogpond.compiler.NativeNoteAnnotation
+import com.frogpond.editor.editor.LilyPondSyntaxValidator
 import com.frogpond.editor.model.CompilerDiagnostic
 import com.frogpond.editor.model.ScoreNoteBox
 import com.frogpond.editor.model.ScoreProject
 import com.frogpond.editor.model.ScoreTemplate
-import kotlinx.coroutines.flow.Flow
+import java.io.IOException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
-import kotlinx.coroutines.runBlocking
 
+/**
+ * Source of truth for the score library.
+ *
+ * Keystroke-path methods ([updateScoreFile]) are cheap and synchronous; anything heavier
+ * ([analyzeScore], [persistScore], [compileScore]) is meant to be debounced/dispatched by the caller.
+ */
 interface DataRepository {
-  val data: Flow<List<String>>
   val scores: StateFlow<List<ScoreProject>>
-    get() = MutableStateFlow(emptyList())
 
-  fun createScoreFromTemplate(template: ScoreTemplate, customTitle: String? = null): ScoreProject =
-    ScoreProject(
-      id = template.defaultSlug,
-      slug = template.defaultSlug,
-      title = customTitle ?: template.displayName,
-      composer = "FrogPond Composer",
-      template = template,
-      mainFileName = "${template.defaultSlug}.ly",
-      lilyPondSource = template.starterLilyPondCode,
-    )
+  fun createScoreFromTemplate(template: ScoreTemplate, customTitle: String? = null): ScoreProject
 
-  fun updateScoreSource(scoreId: String, newSource: String) {}
-  fun compileScore(scoreId: String): ScoreProject? = null
-  suspend fun compileScoreAsync(scoreId: String, enablePointAndClick: Boolean = true): ScoreProject? =
-    compileScore(scoreId)
-  fun commitScoreToGitHub(scoreId: String): ScoreProject? = null
+  /** Applies user typing to [fileName] (the main file or a file under `parts/`). Does not touch disk. */
+  fun updateScoreFile(scoreId: String, fileName: String, newText: String)
+
+  /** Replaces a file programmatically (e.g. AI diff accepted); open editors reload via `externalRevision`. */
+  fun replaceScoreFile(scoreId: String, fileName: String, newText: String)
+
+  /** Recomputes syntax diagnostics (and fallback note boxes) from the current text. CPU-bound. */
+  fun analyzeScore(scoreId: String)
+
+  /** Writes the score to local storage. Blocking IO; call off the main thread. */
+  @Throws(IOException::class)
+  fun persistScore(scoreId: String)
+
+  suspend fun compileScore(scoreId: String, enablePointAndClick: Boolean = true): ScoreProject?
+
+  fun commitScoreToGitHub(scoreId: String): ScoreProject?
 }
 
 class DefaultDataRepository(
   private val compilerService: LilyPondCompilerService? = null,
+  private val storage: ScoreStorage? = null,
 ) : DataRepository {
-  private val _scores = MutableStateFlow(defaultStarterScores())
+  private val _scores = MutableStateFlow(loadInitialScores())
   override val scores: StateFlow<List<ScoreProject>> = _scores.asStateFlow()
-
-  override val data: Flow<List<String>> = _scores.map { list -> list.map { it.title } }
 
   override fun createScoreFromTemplate(template: ScoreTemplate, customTitle: String?): ScoreProject {
     val resolvedTitle = customTitle?.takeIf { it.isNotBlank() } ?: template.displayName
-    val slug = resolvedTitle.lowercase()
-      .replace(Regex("[^a-z0-9]+"), "-")
+    val baseSlug = resolvedTitle.lowercase()
+      .replace(SLUG_SANITIZE_REGEX, "-")
       .trim('-')
       .ifEmpty { template.defaultSlug }
-    val uniqueSlug = "$slug-${_scores.value.size + 1}"
-    val newScore = ScoreProject(
-      id = uniqueSlug,
-      slug = uniqueSlug,
-      title = resolvedTitle,
-      composer = "FrogPond Composer",
-      template = template,
-      mainFileName = "$uniqueSlug.ly",
-      lilyPondSource = template.starterLilyPondCode,
-      lastCompiledEpochMs = System.currentTimeMillis(),
-      lastCompileDurationMs = 680L,
-      interactiveNotes = extractNoteBoxes(template.starterLilyPondCode),
-    )
-    _scores.update { current -> listOf(newScore) + current }
-    return newScore
+
+    var created: ScoreProject? = null
+    _scores.update { current ->
+      val taken = current.mapTo(HashSet()) { it.slug }
+      var slug = baseSlug
+      var suffix = 2
+      while (slug in taken) slug = "$baseSlug-${suffix++}"
+      val newScore = ScoreProject(
+        id = slug,
+        slug = slug,
+        title = resolvedTitle,
+        composer = DEFAULT_COMPOSER,
+        template = template,
+        mainFileName = "$slug.ly",
+        lilyPondSource = template.starterLilyPondCode,
+        interactiveNotes = extractNoteBoxes(template.starterLilyPondCode),
+      )
+      created = newScore
+      listOf(newScore) + current
+    }
+    return checkNotNull(created)
   }
 
-  override fun updateScoreSource(scoreId: String, newSource: String) {
+  override fun updateScoreFile(scoreId: String, fileName: String, newText: String) {
+    updateFile(scoreId, fileName, newText, external = false)
+  }
+
+  override fun replaceScoreFile(scoreId: String, fileName: String, newText: String) {
+    updateFile(scoreId, fileName, newText, external = true)
+  }
+
+  private fun updateFile(scoreId: String, fileName: String, newText: String, external: Boolean) {
     _scores.update { list ->
       list.map { score ->
-        if (score.id == scoreId) {
-          score.copy(
-            lilyPondSource = newSource,
-            isSyncedToGitHub = false,
-            diagnostics = validateLilyPondSyntax(score.mainFileName, newSource),
-            interactiveNotes = extractNoteBoxes(newSource),
-          )
+        if (score.id != scoreId) return@map score
+        val edited = when {
+          fileName == score.mainFileName -> score.copy(lilyPondSource = newText)
+          fileName in score.partFiles -> score.copy(partFiles = score.partFiles + (fileName to newText))
+          else -> return@map score
+        }
+        edited.copy(
+          isSyncedToGitHub = false,
+          externalRevision = if (external) score.externalRevision + 1 else score.externalRevision,
+        )
+      }
+    }
+  }
+
+  override fun analyzeScore(scoreId: String) {
+    val snapshot = _scores.value.find { it.id == scoreId } ?: return
+    val diagnostics = diagnosticsFor(snapshot)
+    // Keep the compiled preview's hit-test boxes (positions come from the PDF); only fall back to
+    // text-derived chips when nothing has been compiled yet.
+    val fallbackNotes = if (snapshot.compiledPdfPath == null) extractNoteBoxes(snapshot.lilyPondSource) else null
+
+    _scores.update { list ->
+      list.map { score ->
+        // Skip if the text changed while we were analysing; a newer analysis is already scheduled.
+        if (score.id == scoreId && score.lilyPondSource == snapshot.lilyPondSource && score.partFiles == snapshot.partFiles) {
+          score.copy(diagnostics = diagnostics, interactiveNotes = fallbackNotes ?: score.interactiveNotes)
         } else {
           score
         }
@@ -84,101 +122,58 @@ class DefaultDataRepository(
     }
   }
 
-  override fun compileScore(scoreId: String): ScoreProject? {
-    val svc = compilerService
-    if (svc != null) {
-      return runBlocking { compileScoreAsync(scoreId, enablePointAndClick = true) }
-    }
-    var updated: ScoreProject? = null
-    _scores.update { list ->
-      list.map { score ->
-        if (score.id == scoreId) {
-          val diagnostics = validateLilyPondSyntax(score.mainFileName, score.lilyPondSource)
-          val compiled = score.copy(
-            lastCompiledEpochMs = System.currentTimeMillis(),
-            lastCompileDurationMs = 740L,
-            diagnostics = diagnostics,
-            interactiveNotes = extractNoteBoxes(score.lilyPondSource),
-          )
-          updated = compiled
-          compiled
-        } else {
-          score
-        }
-      }
-    }
-    return updated
+  override fun persistScore(scoreId: String) {
+    val snapshot = _scores.value.find { it.id == scoreId } ?: return
+    storage?.save(snapshot)
   }
 
-  override suspend fun compileScoreAsync(
-    scoreId: String,
-    enablePointAndClick: Boolean,
-  ): ScoreProject? {
-    val current = _scores.value.find { it.id == scoreId } ?: return null
-    val svc = compilerService ?: return compileScore(scoreId)
+  override suspend fun compileScore(scoreId: String, enablePointAndClick: Boolean): ScoreProject? {
+    val service = compilerService ?: return null
+    val snapshot = _scores.value.find { it.id == scoreId } ?: return null
 
-    val result = svc.compileScore(
-      scoreSlug = current.slug,
-      mainFileName = current.mainFileName,
-      lilyPondSource = current.lilyPondSource,
-      partFiles = current.partFiles,
+    val result = service.compileScore(
+      scoreSlug = snapshot.slug,
+      mainFileName = snapshot.mainFileName,
+      lilyPondSource = snapshot.lilyPondSource,
+      partFiles = snapshot.partFiles,
       enablePointAndClick = enablePointAndClick,
     )
 
-    val mappedDiagnostics = result.diagnostics.map { d ->
-      CompilerDiagnostic(
-        fileName = d.fileName,
-        line = d.line,
-        column = d.column,
-        isError = d.isError,
-        message = d.message,
-      )
+    val diagnostics = result.diagnostics.map {
+      CompilerDiagnostic(it.fileName, it.line, it.column, it.isError, it.message)
     }
-
-    val mappedNotes = if (result.pointAndClickNotes.isNotEmpty()) {
-      result.pointAndClickNotes.mapIndexed { idx, n ->
-        ScoreNoteBox(
-          id = "native-note-$idx-${n.line}-${n.column}",
-          pitchLabel = n.pitchLabel,
-          line = n.line,
-          column = n.column,
-          measureNumber = n.measureNumber,
-          normX = n.normX,
-          normY = n.normY,
-          normW = n.normW,
-          normH = n.normH,
-        )
-      }
+    val notes = if (result.pointAndClickNotes.isNotEmpty()) {
+      result.pointAndClickNotes.mapIndexed { index, note -> note.toScoreNoteBox(index) }
     } else {
-      extractNoteBoxes(current.lilyPondSource)
+      snapshot.interactiveNotes
     }
 
-    val compiled = current.copy(
-      lastCompiledEpochMs = System.currentTimeMillis(),
-      lastCompileDurationMs = result.durationMs,
-      diagnostics = mappedDiagnostics,
-      interactiveNotes = mappedNotes,
-      compiledPdfPath = result.pdfFile?.absolutePath ?: current.compiledPdfPath,
-      compiledMidiPath = result.midiFile?.absolutePath ?: current.compiledMidiPath,
-    )
-
+    // Merge only compile-derived fields into the *latest* score so text typed during the compile survives.
+    var updated: ScoreProject? = null
     _scores.update { list ->
-      list.map { if (it.id == scoreId) compiled else it }
+      list.map { score ->
+        if (score.id != scoreId) return@map score
+        score.copy(
+          lastCompiledEpochMs = System.currentTimeMillis(),
+          lastCompileDurationMs = result.durationMs,
+          diagnostics = diagnostics,
+          interactiveNotes = notes,
+          compiledPdfPath = result.pdfFile?.absolutePath ?: score.compiledPdfPath,
+          compiledMidiPath = result.midiFile?.absolutePath ?: score.compiledMidiPath,
+        ).also { updated = it }
+      }
     }
-    return compiled
+    runCatching { storage?.save(checkNotNull(updated)) }
+    return updated
   }
 
   override fun commitScoreToGitHub(scoreId: String): ScoreProject? {
+    // Phase 6 replaces this placeholder with real GitHub OAuth + Git Trees commits.
     var updated: ScoreProject? = null
     _scores.update { list ->
       list.map { score ->
         if (score.id == scoreId) {
-          val committed = score.copy(
-            isSyncedToGitHub = true,
-            lastGitHubCommitSha = "a4f9c2e",
-          )
-          updated = committed
-          committed
+          score.copy(isSyncedToGitHub = true, lastGitHubCommitSha = "a4f9c2e").also { updated = it }
         } else {
           score
         }
@@ -187,87 +182,61 @@ class DefaultDataRepository(
     return updated
   }
 
+  private fun loadInitialScores(): List<ScoreProject> {
+    val store = storage ?: return defaultStarterScores().map(::withAnalysis)
+    val loaded = runCatching {
+      var projects = store.loadAll()
+      if (projects.isEmpty() && !store.hasBeenSeeded()) {
+        defaultStarterScores().forEach(store::save)
+        store.markSeeded()
+        projects = store.loadAll()
+      }
+      projects
+    }.getOrElse { defaultStarterScores() }
+    return loaded.map(::withAnalysis)
+  }
+
+  private fun withAnalysis(score: ScoreProject): ScoreProject = score.copy(
+    diagnostics = diagnosticsFor(score),
+    interactiveNotes = score.interactiveNotes.ifEmpty { extractNoteBoxes(score.lilyPondSource) },
+  )
+
   companion object {
-    fun validateLilyPondSyntax(fileName: String, source: String): List<CompilerDiagnostic> {
-      val diagnostics = mutableListOf<CompilerDiagnostic>()
-      var openBraces = 0
-      val lines = source.lines()
-      lines.forEachIndexed { index, lineText ->
-        val stripped = lineText.substringBefore('%')
-        stripped.forEach { ch ->
-          if (ch == '{') openBraces++
-          if (ch == '}') openBraces--
-        }
-        if (openBraces < 0) {
-          diagnostics.add(
-            CompilerDiagnostic(
-              fileName = fileName,
-              line = index + 1,
-              column = stripped.indexOf('}') + 1,
-              isError = true,
-              message = "unexpected '}' — unmatched closing brace",
-            ),
-          )
-          openBraces = 0
-        }
-      }
-      if (openBraces > 0) {
-        diagnostics.add(
-          CompilerDiagnostic(
-            fileName = fileName,
-            line = lines.size.coerceAtLeast(1),
-            column = 1,
-            isError = true,
-            message = "end of file reached with $openBraces unclosed '{' block(s)",
-          ),
-        )
-      }
-      if (!source.contains("\\version")) {
-        diagnostics.add(
-          CompilerDiagnostic(
-            fileName = fileName,
-            line = 1,
-            column = 1,
-            isError = false,
-            message = "no \\version statement found; add \\version \"2.24.0\" for forward compatibility",
-          ),
-        )
-      }
-      return diagnostics
-    }
+    private const val DEFAULT_COMPOSER = "FrogPond Composer"
+    private const val MAX_FALLBACK_NOTES = 24
+    private val SLUG_SANITIZE_REGEX = Regex("[^a-z0-9]+")
+    private val NOTE_REGEX = Regex("""\b([a-g](?:is|es)?[',]*\d*\.?)""")
+
+    /** Syntax diagnostics for the main file (with `\version` check) and every part file. */
+    fun diagnosticsFor(score: ScoreProject): List<CompilerDiagnostic> =
+      validateLilyPondSyntax(score.mainFileName, score.lilyPondSource) +
+        score.partFiles.flatMap { (name, text) -> validateLilyPondSyntax(name, text, requireVersion = false) }
+
+    fun validateLilyPondSyntax(
+      fileName: String,
+      source: String,
+      requireVersion: Boolean = true,
+    ): List<CompilerDiagnostic> = LilyPondSyntaxValidator.validate(fileName, source, requireVersion)
 
     fun extractNoteBoxes(source: String): List<ScoreNoteBox> {
-      val noteRegex = Regex("""\b([a-g](?:is|es)?[',]*\d*\.?)""")
       val notes = mutableListOf<ScoreNoteBox>()
       var measure = 1
       source.lines().forEachIndexed { lineIdx, line ->
         val codePart = line.substringBefore('%')
         if (!codePart.trimStart().startsWith("\\")) {
-          noteRegex.findAll(codePart).forEach { match ->
-            if (notes.size < 24) {
-              notes.add(
-                ScoreNoteBox(
-                  id = "note-${lineIdx + 1}-${match.range.first + 1}",
-                  pitchLabel = match.value,
-                  line = lineIdx + 1,
-                  column = match.range.first + 1,
-                  measureNumber = measure,
-                ),
+          NOTE_REGEX.findAll(codePart).forEach { match ->
+            if (notes.size < MAX_FALLBACK_NOTES) {
+              notes += ScoreNoteBox(
+                id = "note-${lineIdx + 1}-${match.range.first + 1}",
+                pitchLabel = match.value,
+                line = lineIdx + 1,
+                column = match.range.first + 1,
+                measureNumber = measure,
               )
             }
           }
-          if (codePart.contains("|")) {
-            measure += codePart.count { it == '|' }
-          }
+          measure += codePart.count { it == '|' }
         }
-      }
-      if (notes.isEmpty()) {
-        return listOf(
-          ScoreNoteBox("note-1", "c4", line = 10, column = 5, measureNumber = 1),
-          ScoreNoteBox("note-2", "d4", line = 10, column = 8, measureNumber = 1),
-          ScoreNoteBox("note-3", "e4", line = 10, column = 11, measureNumber = 1),
-          ScoreNoteBox("note-4", "f4", line = 10, column = 14, measureNumber = 1),
-        )
       }
       return notes
     }
@@ -286,39 +255,38 @@ class DefaultDataRepository(
             "parts/soprano.ly" to "% Soprano voice extract\n\\relative c'' { c2 d | e2 c }",
             "parts/bass.ly" to "% Ground bass extract\n\\relative c { c2 g' | c,2 e }",
           ),
-          lastCompiledEpochMs = 1762560000000L,
-          lastCompileDurationMs = 710L,
-          isSyncedToGitHub = true,
-          lastGitHubCommitSha = "9c41b02",
-          interactiveNotes = extractNoteBoxes(ScoreTemplate.SatbChoir.starterLilyPondCode),
         ),
         ScoreProject(
           id = "romanza-solo-piano-2",
           slug = "romanza-solo-piano",
           title = "Romanza for Solo & Piano",
-          composer = "FrogPond Composer",
+          composer = DEFAULT_COMPOSER,
           template = ScoreTemplate.SoloPlusPiano,
           mainFileName = "romanza-solo-piano.ly",
           lilyPondSource = ScoreTemplate.SoloPlusPiano.starterLilyPondCode,
-          lastCompiledEpochMs = 1762550000000L,
-          lastCompileDurationMs = 640L,
-          isSyncedToGitHub = true,
-          lastGitHubCommitSha = "3e18d7a",
-          interactiveNotes = extractNoteBoxes(ScoreTemplate.SoloPlusPiano.starterLilyPondCode),
         ),
         ScoreProject(
           id = "string-quintet-op1-3",
           slug = "string-quintet-op1",
           title = "String Quintet in C Major",
-          composer = "FrogPond Composer",
+          composer = DEFAULT_COMPOSER,
           template = ScoreTemplate.StringQuintet,
           mainFileName = "string-quintet-op1.ly",
           lilyPondSource = ScoreTemplate.StringQuintet.starterLilyPondCode,
-          lastCompiledEpochMs = 1762540000000L,
-          lastCompileDurationMs = 920L,
-          isSyncedToGitHub = false,
-          interactiveNotes = extractNoteBoxes(ScoreTemplate.StringQuintet.starterLilyPondCode),
         ),
       )
   }
 }
+
+internal fun NativeNoteAnnotation.toScoreNoteBox(index: Int): ScoreNoteBox = ScoreNoteBox(
+  id = "native-note-$index-$line-$column",
+  pitchLabel = pitchLabel,
+  line = line,
+  column = column,
+  measureNumber = measureNumber,
+  fileName = fileName,
+  normX = normX,
+  normY = normY,
+  normW = normW,
+  normH = normH,
+)

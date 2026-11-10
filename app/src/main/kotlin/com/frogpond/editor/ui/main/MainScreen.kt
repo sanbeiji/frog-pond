@@ -52,6 +52,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.PlainTooltip
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
+import androidx.compose.material3.rememberSliderState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -115,25 +116,6 @@ import kotlinx.coroutines.withContext
 @Preview(name = "Desktop / Googlebook", device = Devices.DESKTOP, showBackground = true)
 annotation class FormFactorPreviews
 
-private val LILYPOND_QUICK_SYMBOLS = listOf(
-  "\\",
-  "{",
-  "}",
-  "<",
-  ">",
-  "'",
-  ",",
-  "|",
-  "~",
-  "[",
-  "]",
-  "\\relative",
-  "\\score",
-  "4",
-  "8",
-  "16",
-)
-
 private enum class TabletopPreviewArea {
   SheetCanvas,
   MidiAndDiagnostics,
@@ -147,31 +129,15 @@ fun MainScreen(
   onCreateFromTemplate: (ScoreTemplate) -> Unit = {},
   viewModel: MainScreenViewModel = viewModel { MainScreenViewModel(DefaultDataRepository()) },
 ) {
-  val uiState by viewModel.uiState.collectAsStateWithLifecycle()
   val scores by viewModel.scores.collectAsStateWithLifecycle()
 
-  when (val state = uiState) {
-    MainScreenUiState.Loading -> {
-      Box(
-        modifier = modifier.fillMaxSize(),
-        contentAlignment = Alignment.Center,
-      ) {
-        CircularProgressIndicator()
-      }
-    }
-    is MainScreenUiState.Success -> {
-      ScoreLibraryListPane(
-        scores = scores,
-        onSelectScoreDetail = { scoreId -> onItemClick(ScoreDetailKey(scoreId)) },
-        onOpenWorkspace = onOpenWorkspace,
-        onCreateFromTemplate = onCreateFromTemplate,
-        modifier = modifier,
-      )
-    }
-    is MainScreenUiState.Error -> {
-      Text("Error loading data: ${state.throwable.message}")
-    }
-  }
+  ScoreLibraryListPane(
+    scores = scores,
+    onSelectScoreDetail = { scoreId -> onItemClick(ScoreDetailKey(scoreId)) },
+    onOpenWorkspace = onOpenWorkspace,
+    onCreateFromTemplate = onCreateFromTemplate,
+    modifier = modifier,
+  )
 }
 
 @OptIn(
@@ -332,7 +298,11 @@ internal fun ScoreLibraryListPane(
               fontFamily = FontFamily.Monospace,
             )
             Text(
-              text = "${score.template.displayName} • Compile: ${score.lastCompileDurationMs} ms",
+              text = if (score.lastCompiledEpochMs == 0L) {
+                "${score.template.displayName} • Not compiled yet"
+              } else {
+                "${score.template.displayName} • Compiled in ${score.lastCompileDurationMs} ms"
+              },
               style = MaterialTheme.typography.bodySmall,
             )
             Row(
@@ -485,258 +455,6 @@ fun ScoreOverviewDetailPane(
 }
 
 @OptIn(
-  ExperimentalLayoutApi::class,
-  ExperimentalComposeUiApi::class,
-  ExperimentalMediaQueryApi::class,
-  ExperimentalMaterial3Api::class,
-)
-@Composable
-fun WorkspaceEditorMainPane(
-  score: ScoreProject,
-  cursorLine: Int,
-  cursorColumn: Int,
-  statusBanner: String,
-  isOnline: Boolean,
-  geminiConfigured: Boolean,
-  onSourceChange: (String) -> Unit,
-  onCursorChange: (Int, Int) -> Unit,
-  onCompileAndPreview: () -> Unit,
-  onOpenAiAssistant: () -> Unit,
-  onCommitToGitHub: () -> Unit,
-  modifier: Modifier = Modifier,
-) {
-  val hasPhysicalKeyboard = mediaQuery { keyboardKind == UiMediaScope.KeyboardKind.Physical }
-  var forceShowTouchToolbar by rememberSaveable { mutableStateOf(false) }
-  var selectedFileTab by rememberSaveable(score.id) { mutableStateOf(score.mainFileName) }
-  val symbolToolbarScrollState = rememberScrollState()
-
-  Column(
-    modifier = modifier
-      .fillMaxSize()
-      .imePadding()
-      .padding(12.dp),
-    verticalArrangement = Arrangement.spacedBy(8.dp),
-  ) {
-    // Wrapping Workspace Action Bar using Compose 1.13 FlexBox
-    FlexBox(
-      config = {
-        wrap(FlexWrap.Wrap)
-        alignItems(FlexAlignItems.Center)
-        gap(8.dp)
-      },
-      modifier = Modifier.fillMaxWidth(),
-    ) {
-      Text(
-        text = "${score.title} (${score.mainFileName})",
-        style = MaterialTheme.typography.titleMedium,
-        fontWeight = FontWeight.Bold,
-        modifier = Modifier.flex { grow(1f) },
-      )
-
-      TooltipBox(
-        positionProvider = TooltipDefaults.rememberTooltipPositionProvider(
-          positioning = TooltipAnchorPosition.Above,
-        ),
-        tooltip = { PlainTooltip { Text("Compile and preview sheet music (Ctrl+Enter)") } },
-        state = rememberTooltipState(),
-      ) {
-        Button(
-          onClick = onCompileAndPreview,
-          modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
-        ) {
-          Text("▶ Preview PDF & MIDI")
-        }
-      }
-
-      TooltipBox(
-        positionProvider = TooltipDefaults.rememberTooltipPositionProvider(
-          positioning = TooltipAnchorPosition.Above,
-        ),
-        tooltip = {
-          PlainTooltip {
-            Text(
-              if (!isOnline) {
-                "AI composition unavailable while offline"
-              } else if (!geminiConfigured) {
-                "Configure Gemini API key in Settings first"
-              } else {
-                "Open Gemini AI composition assistant (Ctrl+I)"
-              },
-            )
-          }
-        },
-        state = rememberTooltipState(),
-      ) {
-        FilledTonalButton(
-          onClick = onOpenAiAssistant,
-          enabled = isOnline && geminiConfigured,
-          modifier = Modifier.pointerHoverIcon(
-            if (isOnline && geminiConfigured) PointerIcon.Hand else PointerIcon.Default,
-          ),
-        ) {
-          Text(if (isOnline) "✨ AI Compose" else "✨ AI (Offline)")
-        }
-      }
-
-      TooltipBox(
-        positionProvider = TooltipDefaults.rememberTooltipPositionProvider(
-          positioning = TooltipAnchorPosition.Above,
-        ),
-        tooltip = {
-          PlainTooltip {
-            Text(
-              if (isOnline) {
-                "Commit project & PDF/MIDI to GitHub FrogPondScores (Ctrl+Shift+G)"
-              } else {
-                "Connect to the internet to commit to GitHub"
-              },
-            )
-          }
-        },
-        state = rememberTooltipState(),
-      ) {
-        OutlinedButton(
-          onClick = onCommitToGitHub,
-          enabled = isOnline,
-          modifier = Modifier.pointerHoverIcon(
-            if (isOnline) PointerIcon.Hand else PointerIcon.Default,
-          ),
-        ) {
-          Text(if (score.isSyncedToGitHub) "GitHub ✓" else "Commit to GitHub")
-        }
-      }
-    }
-
-    // Optional multi-file tabs when /parts files exist
-    if (score.partFiles.isNotEmpty()) {
-      FlexBox(
-        config = {
-          wrap(FlexWrap.Wrap)
-          gap(6.dp)
-        },
-        modifier = Modifier.fillMaxWidth(),
-      ) {
-        val allFiles = listOf(score.mainFileName) + score.partFiles.keys
-        allFiles.forEach { fileName ->
-          AssistChip(
-            onClick = { selectedFileTab = fileName },
-            label = {
-              Text(
-                text = if (fileName == selectedFileTab) "● $fileName" else fileName,
-                fontFamily = FontFamily.Monospace,
-              )
-            },
-            modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
-          )
-        }
-      }
-    }
-
-    // Status & Cursor bar
-    Row(
-      modifier = Modifier.fillMaxWidth(),
-      horizontalArrangement = Arrangement.SpaceBetween,
-      verticalAlignment = Alignment.CenterVertically,
-    ) {
-      Text(
-        text = "Ln $cursorLine, Col $cursorColumn • $statusBanner",
-        style = MaterialTheme.typography.labelSmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-      )
-      if (hasPhysicalKeyboard) {
-        AssistChip(
-          onClick = { forceShowTouchToolbar = !forceShowTouchToolbar },
-          label = {
-            Text(
-              if (forceShowTouchToolbar) "Hide Symbol Bar" else "Physical Keyboard Active (Show Symbols)",
-              style = MaterialTheme.typography.labelSmall,
-            )
-          },
-          modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
-        )
-      }
-    }
-
-    // Inline compiler error / warning banner
-    if (score.diagnostics.isNotEmpty()) {
-      Card(
-        colors = CardDefaults.cardColors(
-          containerColor = MaterialTheme.colorScheme.errorContainer,
-        ),
-        modifier = Modifier.fillMaxWidth(),
-      ) {
-        Column(modifier = Modifier.padding(10.dp)) {
-          score.diagnostics.forEach { diag ->
-            Text(
-              text = "${diag.fileName}:${diag.line}:${diag.column}: ${if (diag.isError) "error" else "warning"}: ${diag.message}",
-              fontFamily = FontFamily.Monospace,
-              style = MaterialTheme.typography.bodySmall,
-              color = MaterialTheme.colorScheme.onErrorContainer,
-              modifier = Modifier
-                .pointerHoverIcon(PointerIcon.Hand)
-                .clickable { onCursorChange(diag.line, diag.column) },
-            )
-          }
-        }
-      }
-    }
-
-    // LilyPond Code Editor surface with Text cursor hover icon
-    OutlinedTextField(
-      value = score.lilyPondSource,
-      onValueChange = onSourceChange,
-      label = { Text("LilyPond Source (${score.mainFileName})") },
-      textStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace),
-      modifier = Modifier
-        .weight(1f)
-        .fillMaxWidth()
-        .pointerHoverIcon(PointerIcon.Text),
-    )
-
-    // LilyPond Quick-Symbol Toolbar — docked directly above the virtual keyboard (via imePadding)
-    // and automatically hidden when a physical Googlebook/tablet keyboard is attached.
-    if (!hasPhysicalKeyboard || forceShowTouchToolbar) {
-      Surface(
-        tonalElevation = 3.dp,
-        shape = RoundedCornerShape(8.dp),
-        modifier = Modifier.fillMaxWidth(),
-      ) {
-        Row(
-          modifier = Modifier
-            .fillMaxWidth()
-            .horizontalScroll(symbolToolbarScrollState)
-            .padding(horizontal = 8.dp, vertical = 2.dp),
-          horizontalArrangement = Arrangement.spacedBy(6.dp),
-          verticalAlignment = Alignment.CenterVertically,
-        ) {
-          LILYPOND_QUICK_SYMBOLS.forEach { token ->
-            AssistChip(
-              onClick = {
-                val insertion = when (token) {
-                  "{" -> "{ }"
-                  "<" -> "< >"
-                  "[" -> "[ ]"
-                  else -> token
-                }
-                onSourceChange(score.lilyPondSource + " " + insertion)
-              },
-              label = {
-                Text(
-                  text = token,
-                  fontFamily = FontFamily.Monospace,
-                  fontWeight = FontWeight.Bold,
-                )
-              },
-              modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
-            )
-          }
-        }
-      }
-    }
-  }
-}
-
-@OptIn(
   ExperimentalComposeUiApi::class,
   ExperimentalMediaQueryApi::class,
   ExperimentalLayoutApi::class,
@@ -751,7 +469,7 @@ fun SheetMusicPreviewSupportingPane(
   modifier: Modifier = Modifier,
 ) {
   var isMidiPlaying by rememberSaveable(score.id) { mutableStateOf(false) }
-  var midiProgress by rememberSaveable(score.id) { mutableFloatStateOf(0f) }
+  val sliderState = rememberSliderState(value = 0f)
   var midiDurationMs by rememberSaveable(score.id) { mutableIntStateOf(16000) }
   var midiPositionMs by rememberSaveable(score.id) { mutableIntStateOf(0) }
   var renderedPdfBitmap by remember(score.id) { mutableStateOf<ImageBitmap?>(null) }
@@ -806,7 +524,7 @@ fun SheetMusicPreviewSupportingPane(
         midiDurationMs = mediaPlayer.duration.coerceAtLeast(1000)
         mediaPlayer.setOnCompletionListener {
           isMidiPlaying = false
-          midiProgress = 1f
+          sliderState.value = 1f
         }
       }
     }
@@ -817,7 +535,7 @@ fun SheetMusicPreviewSupportingPane(
       runCatching {
         if (mediaPlayer.isPlaying) {
           midiPositionMs = mediaPlayer.currentPosition
-          midiProgress = (midiPositionMs.toFloat() / midiDurationMs.coerceAtLeast(1)).coerceIn(0f, 1f)
+          sliderState.value = (midiPositionMs.toFloat() / midiDurationMs.coerceAtLeast(1)).coerceIn(0f, 1f)
         }
       }
       delay(150L)
@@ -854,7 +572,11 @@ fun SheetMusicPreviewSupportingPane(
             fontWeight = FontWeight.Bold,
           )
           Text(
-            text = "Tap any notehead → Ln $selectedLine:$selectedColumn (${score.lastCompileDurationMs} ms)",
+            text = if (score.lastCompiledEpochMs == 0L) {
+              "Not compiled yet — press ▶ Preview"
+            } else {
+              "Tap a notehead → Ln $selectedLine:$selectedColumn • compiled in ${score.lastCompileDurationMs} ms"
+            },
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.primary,
           )
@@ -974,7 +696,7 @@ fun SheetMusicPreviewSupportingPane(
 
         OutlinedButton(
           onClick = {
-            midiProgress = 0f
+            sliderState.value = 0f
             midiPositionMs = 0
             runCatching { mediaPlayer.seekTo(0) }
           },
@@ -987,9 +709,8 @@ fun SheetMusicPreviewSupportingPane(
         }
 
         Slider(
-          value = midiProgress,
+          state = sliderState,
           onValueChange = { newFrac ->
-            midiProgress = newFrac
             val targetMs = (newFrac * midiDurationMs).toInt()
             midiPositionMs = targetMs
             runCatching { mediaPlayer.seekTo(targetMs) }
@@ -1348,47 +1069,6 @@ fun SettingsPane(
       }
     }
   }
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-internal fun MainScreen(data: List<String>, modifier: Modifier = Modifier) {
-  Scaffold(
-    modifier = modifier,
-    topBar = {
-      CenterAlignedTopAppBar(
-        title = { Text(stringResource(R.string.app_name)) },
-        colors = TopAppBarDefaults.topAppBarColors(
-          containerColor = MaterialTheme.colorScheme.primaryContainer,
-          titleContentColor = MaterialTheme.colorScheme.primary,
-        ),
-      )
-    },
-  ) { innerPadding ->
-    Column(
-      modifier = Modifier.padding(innerPadding),
-      verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-      data.forEach { Greeting(it) }
-      Button(
-        modifier = Modifier
-          .padding(24.dp, 24.dp)
-          .pointerHoverIcon(PointerIcon.Hand),
-        onClick = { /* Button clicked */ },
-      ) {
-        Text("OK")
-      }
-    }
-  }
-}
-
-@Composable
-fun Greeting(name: String, modifier: Modifier = Modifier) {
-  Text(
-    text = "Hello $name!",
-    modifier = modifier.padding(16.dp, 16.dp),
-    style = MaterialTheme.typography.bodyLarge,
-  )
 }
 
 @FormFactorPreviews

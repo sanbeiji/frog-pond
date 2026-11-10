@@ -108,6 +108,41 @@ class LilyPondCompilerServiceTest {
   }
 
   @Test
+  fun compileScore_withHugeStderrOutput_doesNotDeadlockOnPipeBuffer() = runTest {
+    val tempRoot = Files.createTempDirectory("frogpond-bigstderr-test").toFile()
+    try {
+      val service = LilyPondCompilerService(
+        overrideNativeBinary = locateTestBinary(),
+        overrideRootDir = tempRoot,
+      )
+      // Each unmatched '}' makes the compiler print one ~70-byte diagnostic line; 5,000 of them is
+      // ~350 KB, well past the ~64 KB OS pipe buffer that used to stall the child process.
+      val noisySource = buildString {
+        appendLine("\\version \"2.24.0\"")
+        repeat(5_000) { appendLine("}") }
+      }
+
+      val result = service.compileScore(
+        scoreSlug = "noisy-score",
+        mainFileName = "noisy-score.ly",
+        lilyPondSource = noisySource,
+        timeoutSeconds = 10,
+      )
+
+      assertFalse("Large stderr must not trigger the runaway timeout", result.timedOut)
+      assertFalse(result.success)
+      assertTrue("Expected > 64 KB of stderr, got ${result.rawStderr.length}", result.rawStderr.length > 65_536)
+      assertTrue(result.diagnostics.size >= 5_000)
+      assertFalse(
+        "Temporary compile log must be cleaned up",
+        File(tempRoot, "FrogPondScores/noisy-score/noisy-score.compile.log").exists(),
+      )
+    } finally {
+      tempRoot.deleteRecursively()
+    }
+  }
+
+  @Test
   fun compileScore_withUnclosedBrace_returnsStructuredStderrDiagnostics() = runTest {
     val tempRoot = Files.createTempDirectory("frogpond-error-test").toFile()
     try {

@@ -259,6 +259,8 @@ data class ScoreNoteBox(
   val line: Int,
   val column: Int,
   val measureNumber: Int,
+  /** Source file the note lives in; null means the score's main file. */
+  val fileName: String? = null,
   val normX: Float = 0f,
   val normY: Float = 0f,
   val normW: Float = 0.04f,
@@ -276,11 +278,23 @@ data class ScoreProject(
   val lilyPondSource: String,
   val partFiles: Map<String, String> = emptyMap(),
   val lastCompiledEpochMs: Long = 0L,
-  val lastCompileDurationMs: Long = 840L,
+  val lastCompileDurationMs: Long = 0L,
   val isSyncedToGitHub: Boolean = false,
   val lastGitHubCommitSha: String? = null,
   val diagnostics: List<CompilerDiagnostic> = emptyList(),
   val interactiveNotes: List<ScoreNoteBox> = emptyList(),
   val compiledPdfPath: String? = null,
   val compiledMidiPath: String? = null,
-)
+  /**
+   * Bumped whenever source text is replaced programmatically (e.g. accepting an AI diff) so open
+   * editors know to reload; ordinary typing never changes it.
+   */
+  val externalRevision: Int = 0,
+) {
+  /** Main file followed by the files under `parts/`, in tab order. */
+  val allFileNames: List<String>
+    get() = listOf(mainFileName) + partFiles.keys.sorted()
+
+  fun sourceOf(fileName: String): String? =
+    if (fileName == mainFileName) lilyPondSource else partFiles[fileName]
+}

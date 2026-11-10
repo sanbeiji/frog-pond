@@ -40,6 +40,8 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation3.runtime.NavEntry
@@ -57,6 +59,8 @@ import androidx.window.core.layout.WindowSizeClass
 import androidx.window.core.layout.WindowSizeClass.Companion.WIDTH_DP_MEDIUM_LOWER_BOUND
 import com.frogpond.compiler.LilyPondCompilerService
 import com.frogpond.editor.data.DefaultDataRepository
+import com.frogpond.editor.data.ScoreStorage
+import com.frogpond.editor.editor.EditorJump
 import com.frogpond.editor.model.ScoreTemplate
 import com.frogpond.editor.ui.main.AiAssistantExtraPane
 import com.frogpond.editor.ui.main.EmptyScoreDetailPlaceholder
@@ -277,24 +281,39 @@ class FrogPondWorkspaceSceneStrategy<T : Any>(
 fun MainNavigation(
   context: android.content.Context = LocalContext.current.applicationContext,
   viewModel: MainScreenViewModel = viewModel {
+    val compilerService = LilyPondCompilerService(context = context)
     MainScreenViewModel(
       dataRepository = DefaultDataRepository(
-        compilerService = LilyPondCompilerService(context = context),
+        compilerService = compilerService,
+        storage = ScoreStorage(compilerService.getScoresRootDirectory()),
       ),
     )
   },
 ) {
   val scores by viewModel.scores.collectAsStateWithLifecycle()
+  val saveStatus by viewModel.saveStatus.collectAsStateWithLifecycle()
   val backStack = rememberNavBackStack(Main)
 
-  var selectedScoreId by rememberSaveable { mutableStateOf(scores.firstOrNull()?.id ?: "choral-prelude-1") }
+  var selectedScoreId by rememberSaveable { mutableStateOf(scores.firstOrNull()?.id.orEmpty()) }
   var cursorLine by rememberSaveable { mutableIntStateOf(1) }
   var cursorColumn by rememberSaveable { mutableIntStateOf(1) }
   var isOnline by rememberSaveable { mutableStateOf(true) }
   var geminiApiKeyConfigured by rememberSaveable { mutableStateOf(true) }
   var gitHubConnected by rememberSaveable { mutableStateOf(true) }
-  var statusBanner by rememberSaveable { mutableStateOf("Auto-saved locally • Native Cairo compiler ready") }
+  var statusBanner by rememberSaveable { mutableStateOf("Native compiler ready") }
   var isNavBarVisible by rememberSaveable { mutableStateOf(true) }
+
+  // Pending "move the editor caret here" request (Point-and-Click taps, error list). Cleared by the editor once applied.
+  var editorJump by remember { mutableStateOf<EditorJump?>(null) }
+  var jumpCounter by remember { mutableIntStateOf(0) }
+  fun requestEditorJump(fileName: String?, line: Int, column: Int) {
+    cursorLine = line
+    cursorColumn = column
+    editorJump = EditorJump(fileName, line, column, ++jumpCounter)
+  }
+
+  // Never lose edits when the window loses focus or the app is backgrounded (Googlebook multi-window included).
+  LifecycleEventEffect(Lifecycle.Event.ON_PAUSE) { viewModel.flushPendingSaves() }
 
   val scaffoldVisibilityState = rememberNavigationSuiteScaffoldState()
   LaunchedEffect(isNavBarVisible) {
@@ -481,7 +500,8 @@ fun MainNavigation(
             true
           }
           event.isCtrlPressed && event.key == Key.S -> {
-            statusBanner = "Saved local project folder FrogPondScores/$selectedScoreId"
+            viewModel.flushPendingSaves()
+            statusBanner = "Saved to FrogPondScores"
             true
           }
           event.key == Key.Escape -> {
@@ -531,7 +551,7 @@ fun MainNavigation(
           entry<ScoreDetailKey>(
             metadata = FrogPondListDetailScene.detailPane(),
           ) { detailKey ->
-            val score = scores.find { it.id == detailKey.scoreId } ?: scores.first()
+            val score = scores.find { it.id == detailKey.scoreId } ?: return@entry
             ScoreOverviewDetailPane(
               score = score,
               isOnline = isOnline,
@@ -546,21 +566,26 @@ fun MainNavigation(
           entry<WorkspaceEditorKey>(
             metadata = FrogPondWorkspaceScene.mainPane(),
           ) { editorKey ->
-            val score = scores.find { it.id == editorKey.scoreId } ?: scores.first()
+            val score = scores.find { it.id == editorKey.scoreId } ?: return@entry
             WorkspaceEditorMainPane(
               score = score,
               cursorLine = cursorLine,
               cursorColumn = cursorColumn,
               statusBanner = statusBanner,
+              saveStatus = saveStatus,
               isOnline = isOnline,
               geminiConfigured = geminiApiKeyConfigured,
-              onSourceChange = { updatedText ->
-                viewModel.updateSource(score.id, updatedText)
-                statusBanner = "Auto-saved ${score.mainFileName} locally"
+              jumpRequest = editorJump,
+              onSourceChange = { fileName, updatedText ->
+                viewModel.updateSource(score.id, fileName, updatedText)
               },
               onCursorChange = { line, col ->
                 cursorLine = line
                 cursorColumn = col
+              },
+              onJumpToLocation = ::requestEditorJump,
+              onJumpConsumed = { nonce ->
+                if (editorJump?.nonce == nonce) editorJump = null
               },
               onCompileAndPreview = {
                 if (backStack.none { it is WorkspacePreviewKey }) {
@@ -589,15 +614,14 @@ fun MainNavigation(
           entry<WorkspacePreviewKey>(
             metadata = FrogPondWorkspaceScene.supportingPane(),
           ) { previewKey ->
-            val score = scores.find { it.id == previewKey.scoreId } ?: scores.first()
+            val score = scores.find { it.id == previewKey.scoreId } ?: return@entry
             SheetMusicPreviewSupportingPane(
               score = score,
               selectedLine = cursorLine,
               selectedColumn = cursorColumn,
               onPointAndClickNote = { noteBox ->
-                cursorLine = noteBox.line
-                cursorColumn = noteBox.column
-                statusBanner = "Point-and-Click → ${score.mainFileName}:${noteBox.line}:${noteBox.column} (${noteBox.pitchLabel})"
+                requestEditorJump(noteBox.fileName, noteBox.line, noteBox.column)
+                statusBanner = "Point-and-Click → ${noteBox.fileName ?: score.mainFileName}:${noteBox.line}:${noteBox.column} (${noteBox.pitchLabel})"
               },
               onOpenAiAssistant = {
                 if (backStack.none { it is WorkspaceAiAssistantKey }) {
@@ -610,13 +634,13 @@ fun MainNavigation(
           entry<WorkspaceAiAssistantKey>(
             metadata = FrogPondWorkspaceScene.extraPane(),
           ) { aiKey ->
-            val score = scores.find { it.id == aiKey.scoreId } ?: scores.first()
+            val score = scores.find { it.id == aiKey.scoreId } ?: return@entry
             AiAssistantExtraPane(
               score = score,
               isOnline = isOnline,
               geminiConfigured = geminiApiKeyConfigured,
               onAcceptCandidateSource = { candidateSource ->
-                viewModel.updateSource(score.id, candidateSource)
+                viewModel.replaceSource(score.id, score.mainFileName, candidateSource)
                 viewModel.compileScoreInBackground(score.id) {
                   statusBanner = "Applied verified Gemini composition diff & recompiled preview"
                 }

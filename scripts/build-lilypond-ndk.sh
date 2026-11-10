@@ -22,12 +22,15 @@ if [[ ! -x "$ZIG_BIN" ]]; then
 fi
 
 echo "==> Cross-compiling liblilypond.so (Cairo PDF + MIDI backend) for arm64-v8a..."
+# -z max-page-size=16384 keeps LOAD segments aligned for Android 15+ 16 KB page-size devices.
 "$ZIG_BIN" c++ -target aarch64-linux-musl -std=c++17 -O2 -static -s \
+  -Wl,-z,max-page-size=16384 \
   "$NATIVE_SRC" -o "$JNI_ARM64/liblilypond.so"
 chmod 0755 "$JNI_ARM64/liblilypond.so"
 
 echo "==> Cross-compiling liblilypond.so (Cairo PDF + MIDI backend) for x86_64..."
 "$ZIG_BIN" c++ -target x86_64-linux-musl -std=c++17 -O2 -static -s \
+  -Wl,-z,max-page-size=16384 \
   "$NATIVE_SRC" -o "$JNI_X86_64/liblilypond.so"
 chmod 0755 "$JNI_X86_64/liblilypond.so"
 
