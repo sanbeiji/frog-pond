@@ -1,0 +1,217 @@
+#!/usr/bin/env bash
+# Common Android NDK cross-compilation environment and helper functions for FrogPond.
+# Target: Android API 30+ (Android 11+), 16 KB page alignment, static sysroot archives (.a).
+set -euo pipefail
+
+LILYPOND_ANDROID_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+PROJECT_ROOT="$(cd "$LILYPOND_ANDROID_DIR/../.." && pwd)"
+
+export ABI="${ABI:-arm64-v8a}"
+export ANDROID_API="${ANDROID_API:-30}"
+export ANDROID_NDK_VERSION="${ANDROID_NDK_VERSION:-r27c}"
+export LILYPOND_VERSION="${LILYPOND_VERSION:-2.24.4}"
+export GUILE_VERSION="${GUILE_VERSION:-3.0.11}"
+
+case "$ABI" in
+  arm64-v8a)
+    export TARGET_TRIPLE="aarch64-linux-android"
+    export NDK_TRIPLE="aarch64-linux-android${ANDROID_API}"
+    export GUILE_TARGET_TRIPLE="aarch64-linux-gnu"
+    export MESON_CPU_FAMILY="aarch64"
+    export MESON_CPU="aarch64"
+    export ELF_MACHINE_EXPECTED="AArch64"
+    ;;
+  x86_64)
+    export TARGET_TRIPLE="x86_64-linux-android"
+    export NDK_TRIPLE="x86_64-linux-android${ANDROID_API}"
+    export GUILE_TARGET_TRIPLE="x86_64-linux-gnu"
+    export MESON_CPU_FAMILY="x86_64"
+    export MESON_CPU="x86_64"
+    export ELF_MACHINE_EXPECTED="Advanced Micro Devices X86-64"
+    ;;
+  *)
+    echo "Error: Unsupported ABI '$ABI' (expected arm64-v8a or x86_64)" >&2
+    exit 1
+    ;;
+esac
+
+export BUILD_ROOT="${BUILD_ROOT:-$PROJECT_ROOT/build/lilypond-android}"
+export SYSROOT="$BUILD_ROOT/sysroot/$ABI"
+export STAMP_DIR="$SYSROOT/.stamps"
+export HOST_PREFIX="$BUILD_ROOT/host"
+export SRC_CACHE="$BUILD_ROOT/sources"
+export BUILD_WORK="$BUILD_ROOT/work/$ABI"
+export DIST_DIR="$BUILD_ROOT/dist/$ABI"
+export NDK_CACHE_DIR="$BUILD_ROOT/ndk"
+
+mkdir -p \
+  "$SYSROOT/include" \
+  "$SYSROOT/lib/pkgconfig" \
+  "$SYSROOT/share/pkgconfig" \
+  "$SYSROOT/bin" \
+  "$STAMP_DIR" \
+  "$HOST_PREFIX/bin" \
+  "$SRC_CACHE" \
+  "$BUILD_WORK" \
+  "$DIST_DIR" \
+  "$NDK_CACHE_DIR"
+
+ensure_android_ndk() {
+  # 1. Explicit ANDROID_NDK_ROOT / ANDROID_NDK_HOME if valid
+  local candidate="${ANDROID_NDK_ROOT:-${ANDROID_NDK_HOME:-}}"
+  if [[ -n "$candidate" && -d "$candidate/toolchains/llvm/prebuilt/linux-x86_64" ]]; then
+    export ANDROID_NDK_ROOT="$candidate"
+    echo "==> Using Android NDK at $ANDROID_NDK_ROOT"
+    return 0
+  fi
+
+  # 2. Pre-installed NDK r27c (27.2.12479018) on GitHub Actions Ubuntu runners
+  local sdk_root="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+  if [[ -d "$sdk_root/ndk/27.2.12479018/toolchains/llvm/prebuilt/linux-x86_64" ]]; then
+    export ANDROID_NDK_ROOT="$sdk_root/ndk/27.2.12479018"
+    echo "==> Using pre-installed Android NDK r27c at $ANDROID_NDK_ROOT"
+    return 0
+  fi
+
+  # 3. Download and cache official Android NDK r27c from dl.google.com
+  local cached_ndk="$NDK_CACHE_DIR/android-ndk-${ANDROID_NDK_VERSION}"
+  if [[ ! -d "$cached_ndk/toolchains/llvm/prebuilt/linux-x86_64" ]]; then
+    local zip_path="$NDK_CACHE_DIR/android-ndk-${ANDROID_NDK_VERSION}-linux.zip"
+    echo "==> Downloading Android NDK ${ANDROID_NDK_VERSION} from dl.google.com..."
+    curl -fL --retry 3 \
+      "https://dl.google.com/android/repository/android-ndk-${ANDROID_NDK_VERSION}-linux.zip" \
+      -o "$zip_path"
+    unzip -q "$zip_path" -d "$NDK_CACHE_DIR"
+    rm -f "$zip_path"
+  fi
+  export ANDROID_NDK_ROOT="$cached_ndk"
+  echo "==> Using cached Android NDK at $ANDROID_NDK_ROOT"
+}
+
+setup_ndk_toolchain() {
+  ensure_android_ndk
+  export TOOLCHAIN="$ANDROID_NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64"
+  if [[ ! -d "$TOOLCHAIN/bin" ]]; then
+    echo "Error: NDK LLVM toolchain not found at $TOOLCHAIN/bin" >&2
+    exit 1
+  fi
+
+  export PATH="$HOST_PREFIX/bin:$TOOLCHAIN/bin:$PATH"
+  export CC="$TOOLCHAIN/bin/${NDK_TRIPLE}-clang"
+  export CXX="$TOOLCHAIN/bin/${NDK_TRIPLE}-clang++"
+  export CPP="$CC -E"
+  export AR="$TOOLCHAIN/bin/llvm-ar"
+  export AS="$TOOLCHAIN/bin/llvm-as"
+  export LD="$TOOLCHAIN/bin/ld.lld"
+  export RANLIB="$TOOLCHAIN/bin/llvm-ranlib"
+  export STRIP="$TOOLCHAIN/bin/llvm-strip"
+  export NM="$TOOLCHAIN/bin/llvm-nm"
+  export OBJDUMP="$TOOLCHAIN/bin/llvm-objdump"
+  export READELF="$TOOLCHAIN/bin/llvm-readelf"
+
+  export COMMON_CFLAGS="-O2 -fPIC -ffunction-sections -fdata-sections -I$SYSROOT/include"
+  export COMMON_CXXFLAGS="$COMMON_CFLAGS"
+  export COMMON_CPPFLAGS="-I$SYSROOT/include"
+  export COMMON_LDFLAGS="-L$SYSROOT/lib -Wl,--gc-sections -Wl,-z,max-page-size=16384"
+
+  export CFLAGS="$COMMON_CFLAGS"
+  export CXXFLAGS="$COMMON_CXXFLAGS"
+  export CPPFLAGS="$COMMON_CPPFLAGS"
+  export LDFLAGS="$COMMON_LDFLAGS"
+
+  export PKG_CONFIG_PATH="$SYSROOT/lib/pkgconfig:$SYSROOT/share/pkgconfig"
+  export PKG_CONFIG_LIBDIR="$PKG_CONFIG_PATH"
+  export NPROC="${NPROC:-$(nproc 2>/dev/null || echo 4)}"
+}
+
+fetch_source() {
+  local name="$1"
+  local url="$2"
+  local filename="$3"
+  local out="$SRC_CACHE/$filename"
+  if [[ -f "$out" ]]; then
+    echo "==> [$name] Using cached source archive: $out"
+    return 0
+  fi
+  echo "==> [$name] Downloading $url..."
+  curl -fL --retry 3 "$url" -o "$out.tmp"
+  mv "$out.tmp" "$out"
+}
+
+is_step_done() {
+  local step="$1"
+  [[ -f "$STAMP_DIR/${step}.done" ]]
+}
+
+mark_step_done() {
+  local step="$1"
+  date -u +"%Y-%m-%dT%H:%M:%SZ" > "$STAMP_DIR/${step}.done"
+}
+
+write_meson_cross_file() {
+  local cross_file="${1:-$BUILD_WORK/meson-cross-$ABI.ini}"
+  cat > "$cross_file" <<EOF
+[binaries]
+c = '$CC'
+cpp = '$CXX'
+ar = '$AR'
+strip = '$STRIP'
+ranlib = '$RANLIB'
+pkgconfig = 'pkg-config'
+
+[built-in options]
+c_args = ['-O2', '-fPIC', '-ffunction-sections', '-fdata-sections', '-I$SYSROOT/include']
+cpp_args = ['-O2', '-fPIC', '-ffunction-sections', '-fdata-sections', '-I$SYSROOT/include']
+c_link_args = ['-L$SYSROOT/lib', '-Wl,--gc-sections', '-Wl,-z,max-page-size=16384']
+cpp_link_args = ['-L$SYSROOT/lib', '-Wl,--gc-sections', '-Wl,-z,max-page-size=16384']
+
+[properties]
+needs_exe_wrapper = true
+pkg_config_libdir = '$SYSROOT/lib/pkgconfig:$SYSROOT/share/pkgconfig'
+
+[host_machine]
+system = 'android'
+cpu_family = '$MESON_CPU_FAMILY'
+cpu = '$MESON_CPU'
+endian = 'little'
+EOF
+  echo "$cross_file"
+}
+
+verify_elf_bionic_and_16k() {
+  local elf_path="$1"
+  echo "==> Verifying ELF headers for $elf_path..."
+  if [[ ! -f "$elf_path" ]]; then
+    echo "Error: Binary not found at $elf_path" >&2
+    exit 1
+  fi
+
+  local header_info
+  header_info="$("$READELF" -W -h -l -d "$elf_path")"
+
+  if ! grep -q "$ELF_MACHINE_EXPECTED" <<<"$header_info"; then
+    echo "Error: Expected machine '$ELF_MACHINE_EXPECTED' in $elf_path" >&2
+    echo "$header_info" >&2
+    exit 1
+  fi
+
+  if ! grep -q "/system/bin/linker64" <<<"$header_info"; then
+    echo "Error: Expected Android Bionic interpreter /system/bin/linker64 in $elf_path" >&2
+    echo "$header_info" >&2
+    exit 1
+  fi
+
+  if ! grep -q "Shared library: \[libc.so\]" <<<"$header_info"; then
+    echo "Error: Expected DT_NEEDED [libc.so] in $elf_path" >&2
+    echo "$header_info" >&2
+    exit 1
+  fi
+
+  if ! grep -E "LOAD.*0x0*4000$" <<<"$header_info" >/dev/null; then
+    echo "Error: Expected 16 KB (0x4000) LOAD segment alignment in $elf_path" >&2
+    echo "$header_info" >&2
+    exit 1
+  fi
+
+  echo "==> ELF verification passed: Bionic /system/bin/linker64 + 16 KB (0x4000) page alignment."
+}

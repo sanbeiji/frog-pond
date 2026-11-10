@@ -1,7 +1,7 @@
 # Plan: Replace the stand-in compiler with real GNU LilyPond (Android NDK build)
 
 **Date:** 2026-11-09
-**Status:** Task 0 complete (Decision Record finalized). Next: Task 1.
+**Status:** Task 0 complete; Task 1 scripts & workflow committed (`d10bca8`), awaiting `git push` + tablet verification.
 **Why:** `lilypond-compiler/native/lilypond_cairo_driver.cpp` (the current `liblilypond.so`) is a small C++ stand-in. It draws notes/stems/barlines only: no beaming (`[ ]` is ignored), slurs, ties, dynamics, key signatures or chords, and its MIDI/PDF are approximations. The app architecture (subprocess contract, asset unpacker, diagnostics parsing, Point-and-Click) was built so the real binary can drop into the same slot.
 
 Each task below is self-contained: it states its deliverable and how to know it is done, so work can stop and resume (or change models) between tasks. **Update the checkbox and the "Findings" notes under a task when finishing it.**
@@ -44,10 +44,15 @@ Because stable **LilyPond 2.24.4** includes `lily/cairo.cc` behind `--enable-cai
   - Full architectural decisions are recorded in the **Decision Record** section at the bottom of this document.
 
 ### Task 1: Build infrastructure
-- [ ] Add `.github/workflows/lilypond-android.yml` (x86_64 runner, Android NDK r27c, `workflow_dispatch`), producing artifacts per ABI.
-- [ ] Replace the placeholder `docker/lilypond-ndk/Dockerfile` / `scripts/build-lilypond-ndk.sh` with a layout of one script per dependency under `scripts/lilypond-android/`, each emitting into a shared sysroot and each with a smoke test.
+- [x] Add `.github/workflows/lilypond-android.yml` (x86_64 runner, Android NDK r27c, `workflow_dispatch`), producing artifacts per ABI.
+- [x] Replace the placeholder `docker/lilypond-ndk/Dockerfile` / `scripts/build-lilypond-ndk.sh` with a layout of one script per dependency under `scripts/lilypond-android/`, each emitting into a shared sysroot and each with a smoke test.
 - **Deliverable:** a workflow run that builds a trivial C program for `aarch64-linux-android` (API 30) and uploads it.
 - **Done when:** the artifact downloads and `adb shell` runs it on the tablet from an app-owned dir that allows exec (or via a debug build's `nativeLibraryDir`).
+- **Progress (2026-11-09):**
+  - Created `.github/workflows/lilypond-android.yml` (`ubuntu-24.04` x86_64 runner, Android NDK `r27c`, sysroot/host/source cache, `workflow_dispatch` + `push` trigger).
+  - Created `scripts/lilypond-android/common.sh`, `scripts/lilypond-android/00-ndk-smoke-test.sh` (compiles Bionic `<sys/system_properties.h>` smoke test + verifies `/system/bin/linker64` and `0x4000` 16 KB LOAD alignment via `llvm-readelf`), `scripts/lilypond-android/build-all.sh`, `scripts/lilypond-android/verify-smoke-on-device.sh`, and `scripts/lilypond-android/README.md`.
+  - Preserved the Zig C++ stand-in driver build in `scripts/build-standin-driver.sh` (`scripts/build-lilypond-ndk.sh --standin`) for JVM host unit tests.
+  - **Next step to close Task 1:** Push `main` to GitHub (triggers the `smoke` workflow automatically), download the `lilypond-android-arm64-v8a-smoke` artifact, and run `ndk-smoke-test` on the connected Galaxy Tab S8 Ultra.
 
 ### Task 2: Dependency sysroot (one script and smoke test per library, may be split across sessions)
 Build order: GMP, libunistring, libffi, libiconv (if bionic needs it), bdwgc (libgc), expat, zlib/libpng, FreeType, HarfBuzz, FontConfig, Pixman, Cairo, GLib (+ gettext as needed), Pango.

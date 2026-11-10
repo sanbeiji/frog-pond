@@ -1,0 +1,78 @@
+name: LilyPond Android NDK Build
+
+on:
+  workflow_dispatch:
+    inputs:
+      stage:
+        description: "Build stage to run (smoke, sysroot, guile, lilypond, all)"
+        required: true
+        default: "smoke"
+        type: choice
+        options:
+          - smoke
+          - sysroot
+          - guile
+          - lilypond
+          - all
+      abi:
+        description: "Target Android ABI"
+        required: true
+        default: "arm64-v8a"
+        type: choice
+        options:
+          - arm64-v8a
+          - x86_64
+  push:
+    paths:
+      - ".github/workflows/lilypond-android.yml"
+      - "scripts/lilypond-android/**"
+
+jobs:
+  build-ndk:
+    name: "NDK Build (${{ inputs.abi || 'arm64-v8a' }} / ${{ inputs.stage || 'smoke' }})"
+    runs-on: ubuntu-24.04
+    env:
+      ABI: ${{ inputs.abi || 'arm64-v8a' }}
+      STAGE: ${{ inputs.stage || 'smoke' }}
+      ANDROID_API: "30"
+      ANDROID_NDK_VERSION: "r27c"
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Cache NDK, sysroot, host tools, and source tarballs
+        uses: actions/cache@v4
+        with:
+          path: |
+            build/lilypond-android/ndk
+            build/lilypond-android/sources
+            build/lilypond-android/host
+            build/lilypond-android/sysroot/${{ env.ABI }}
+          key: lilypond-android-${{ env.ABI }}-${{ hashFiles('scripts/lilypond-android/**') }}
+          restore-keys: |
+            lilypond-android-${{ env.ABI }}-
+
+      - name: Install host build dependencies
+        if: env.STAGE != 'smoke'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            autoconf automake autopoint bison build-essential cmake curl \
+            flex gettext git gperf libffi-dev libgc-dev libgmp-dev \
+            libltdl-dev libtool-bin libunistring-dev meson ninja-build \
+            pkg-config python3 texinfo unzip xz-utils zstd
+
+      - name: Run LilyPond Android NDK build stage
+        run: |
+          chmod +x scripts/lilypond-android/*.sh
+          ./scripts/lilypond-android/build-all.sh "${STAGE}"
+
+      - name: Upload NDK build artifacts (${{ env.ABI }})
+        uses: actions/upload-artifact@v4
+        with:
+          name: lilypond-android-${{ env.ABI }}-${{ env.STAGE }}
+          path: |
+            build/lilypond-android/dist/${{ env.ABI }}/*
+          if-no-files-found: error
+          retention-days: 14
