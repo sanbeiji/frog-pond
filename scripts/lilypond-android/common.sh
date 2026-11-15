@@ -96,6 +96,7 @@ setup_ndk_toolchain() {
     exit 1
   fi
 
+  export BUILD_TRIPLE="${BUILD_TRIPLE:-$(gcc -dumpmachine 2>/dev/null || echo x86_64-linux-gnu)}"
   export PATH="$HOST_PREFIX/bin:$TOOLCHAIN/bin:$PATH"
   export CC="$TOOLCHAIN/bin/${NDK_TRIPLE}-clang"
   export CXX="$TOOLCHAIN/bin/${NDK_TRIPLE}-clang++"
@@ -113,12 +114,15 @@ setup_ndk_toolchain() {
   export COMMON_CXXFLAGS="$COMMON_CFLAGS"
   export COMMON_CPPFLAGS="-I$SYSROOT/include"
   export COMMON_LDFLAGS="-L$SYSROOT/lib -Wl,--gc-sections -Wl,-z,max-page-size=16384"
+  export CXX_STATIC_LIBSTDCPP="-static-libstdc++"
 
   export CFLAGS="$COMMON_CFLAGS"
   export CXXFLAGS="$COMMON_CXXFLAGS"
   export CPPFLAGS="$COMMON_CPPFLAGS"
   export LDFLAGS="$COMMON_LDFLAGS"
 
+  # Force --static so Autotools PKG_CHECK_MODULES includes Libs.private for static .a archives.
+  export PKG_CONFIG="pkg-config --static"
   export PKG_CONFIG_PATH="$SYSROOT/lib/pkgconfig:$SYSROOT/share/pkgconfig"
   export PKG_CONFIG_LIBDIR="$PKG_CONFIG_PATH"
   export NPROC="${NPROC:-$(nproc 2>/dev/null || echo 4)}"
@@ -128,14 +132,47 @@ fetch_source() {
   local name="$1"
   local url="$2"
   local filename="$3"
+  local fallback_url="${4:-}"
   local out="$SRC_CACHE/$filename"
   if [[ -f "$out" ]]; then
     echo "==> [$name] Using cached source archive: $out"
     return 0
   fi
   echo "==> [$name] Downloading $url..."
-  curl -fL --retry 3 "$url" -o "$out.tmp"
+  if ! curl -fL --retry 3 --connect-timeout 20 "$url" -o "$out.tmp"; then
+    if [[ -n "$fallback_url" ]]; then
+      echo "==> [$name] Primary mirror failed; retrying fallback $fallback_url..."
+      curl -fL --retry 3 --connect-timeout 20 "$fallback_url" -o "$out.tmp"
+    else
+      return 1
+    fi
+  fi
   mv "$out.tmp" "$out"
+}
+
+extract_source() {
+  local archive="$1"
+  local dest_dir="$2"
+  rm -rf "$dest_dir"
+  mkdir -p "$dest_dir"
+  tar -xf "$archive" -C "$dest_dir" --strip-components=1
+}
+
+# Unsets ABI while invoking GNU Autotools ./configure so Android's ABI=arm64-v8a
+# never collides with package-internal ABI variables (such as GMP's ABI=64).
+run_autotools_configure() {
+  env -u ABI ./configure \
+    --host="$TARGET_TRIPLE" \
+    --build="$BUILD_TRIPLE" \
+    --prefix="$SYSROOT" \
+    --enable-static \
+    --disable-shared \
+    "$@"
+}
+
+# Removes Libtool .la files from $SYSROOT/lib so hardcoded build paths cannot poison downstream links.
+clean_libtool_la_files() {
+  rm -f "$SYSROOT/lib"/*.la
 }
 
 is_step_done() {
@@ -163,7 +200,7 @@ pkgconfig = 'pkg-config'
 c_args = ['-O2', '-fPIC', '-ffunction-sections', '-fdata-sections', '-I$SYSROOT/include']
 cpp_args = ['-O2', '-fPIC', '-ffunction-sections', '-fdata-sections', '-I$SYSROOT/include']
 c_link_args = ['-L$SYSROOT/lib', '-Wl,--gc-sections', '-Wl,-z,max-page-size=16384']
-cpp_link_args = ['-L$SYSROOT/lib', '-Wl,--gc-sections', '-Wl,-z,max-page-size=16384']
+cpp_link_args = ['-L$SYSROOT/lib', '-Wl,--gc-sections', '-Wl,-z,max-page-size=16384', '-static-libstdc++']
 
 [properties]
 needs_exe_wrapper = true
@@ -207,11 +244,23 @@ verify_elf_bionic_and_16k() {
     exit 1
   fi
 
-  if ! grep -E "LOAD.*0x0*4000$" <<<"$header_info" >/dev/null; then
-    echo "Error: Expected 16 KB (0x4000) LOAD segment alignment in $elf_path" >&2
+  if ! grep -E "LOAD.*(0x0*4000|0x0*10000)$" <<<"$header_info" >/dev/null; then
+    echo "Error: Expected >= 16 KB (0x4000) LOAD segment alignment in $elf_path" >&2
     echo "$header_info" >&2
     exit 1
   fi
 
-  echo "==> ELF verification passed: Bionic /system/bin/linker64 + 16 KB (0x4000) page alignment."
+  echo "==> ELF verification passed: Bionic /system/bin/linker64 + >= 16 KB page alignment."
+}
+
+compile_and_verify_c_smoke() {
+  local name="$1"
+  local src_file="$2"
+  shift 2
+  local out_bin="$BUILD_WORK/smoke-${name}"
+  echo "==> [$name] Compiling & verifying Bionic smoke test..."
+  "$CC" $CFLAGS -fPIE -pie "$src_file" $LDFLAGS "$@" -o "$out_bin"
+  "$STRIP" --strip-unneeded "$out_bin"
+  chmod 0755 "$out_bin"
+  verify_elf_bionic_and_16k "$out_bin"
 }

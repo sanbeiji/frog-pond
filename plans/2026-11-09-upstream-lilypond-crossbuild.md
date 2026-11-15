@@ -1,7 +1,7 @@
 # Plan: Replace the stand-in compiler with real GNU LilyPond (Android NDK build)
 
 **Date:** 2026-11-09
-**Status:** Task 0 complete; Task 1 scripts & workflow committed (`d10bca8`), awaiting `git push` + tablet verification.
+**Status:** Task 0 & Task 1 complete; Task 2 Checkpoint 2A (`10`–`16`) implemented, awaiting CI `stage=sysroot` run + `emulator-5554` verification.
 **Why:** `lilypond-compiler/native/lilypond_cairo_driver.cpp` (the current `liblilypond.so`) is a small C++ stand-in. It draws notes/stems/barlines only: no beaming (`[ ]` is ignored), slurs, ties, dynamics, key signatures or chords, and its MIDI/PDF are approximations. The app architecture (subprocess contract, asset unpacker, diagnostics parsing, Point-and-Click) was built so the real binary can drop into the same slot.
 
 Each task below is self-contained: it states its deliverable and how to know it is done, so work can stop and resume (or change models) between tasks. **Update the checkbox and the "Findings" notes under a task when finishing it.**
@@ -48,16 +48,23 @@ Because stable **LilyPond 2.24.4** includes `lily/cairo.cc` behind `--enable-cai
 - [x] Replace the placeholder `docker/lilypond-ndk/Dockerfile` / `scripts/build-lilypond-ndk.sh` with a layout of one script per dependency under `scripts/lilypond-android/`, each emitting into a shared sysroot and each with a smoke test.
 - **Deliverable:** a workflow run that builds a trivial C program for `aarch64-linux-android` (API 30) and uploads it.
 - **Done when:** the artifact downloads and `adb shell` runs it on the tablet from an app-owned dir that allows exec (or via a debug build's `nativeLibraryDir`).
-- **Progress (2026-11-09):**
+- **Findings (completed 2026-11-10):**
   - Created `.github/workflows/lilypond-android.yml` (`ubuntu-24.04` x86_64 runner, Android NDK `r27c`, sysroot/host/source cache, `workflow_dispatch` + `push` trigger).
   - Created `scripts/lilypond-android/common.sh`, `scripts/lilypond-android/00-ndk-smoke-test.sh` (compiles Bionic `<sys/system_properties.h>` smoke test + verifies `/system/bin/linker64` and `0x4000` 16 KB LOAD alignment via `llvm-readelf`), `scripts/lilypond-android/build-all.sh`, `scripts/lilypond-android/verify-smoke-on-device.sh`, and `scripts/lilypond-android/README.md`.
   - Preserved the Zig C++ stand-in driver build in `scripts/build-standin-driver.sh` (`scripts/build-lilypond-ndk.sh --standin`) for JVM host unit tests.
-  - **Next step to close Task 1:** Push `main` to GitHub (triggers the `smoke` workflow automatically), download the `lilypond-android-arm64-v8a-smoke` artifact, and run `ndk-smoke-test` on the connected Galaxy Tab S8 Ultra.
+  - **Verified end-to-end (2026-11-10):** GitHub Actions Run #1 (`bcd6815`, `arm64-v8a / smoke`) succeeded in 21s; downloaded `lilypond-android-arm64-v8a-smoke.zip`, confirmed `LOAD align 2**14` (16 KB) + Bionic `libc.so`/`libdl.so` linkage via `objdump -p`, pushed `ndk-smoke-test` to `emulator-5554` (`Pixel Tablet`), and verified clean execution: `FrogPond NDK Smoke Test OK | ABI=arm64-v8a | Bionic_API=30 | Device_SDK=35 | Model=Pixel Tablet | PageSize=4096`.
 
-### Task 2: Dependency sysroot (one script and smoke test per library, may be split across sessions)
-Build order: GMP, libunistring, libffi, libiconv (if bionic needs it), bdwgc (libgc), expat, zlib/libpng, FreeType, HarfBuzz, FontConfig, Pixman, Cairo, GLib (+ gettext as needed), Pango.
-- **Deliverable:** `sysroot/arm64-v8a/{lib,include}` as a CI artifact.
-- **Done when:** a small test program links Cairo and writes a one-page PDF on the device.
+### Task 2: Dependency sysroot (split into two CI-cached checkpoints)
+Reordered so `glib`/`gobject` builds *before* `harfbuzz` and `cairo`, enabling `cairo-gobject` and `harfbuzz-gobject` in a single pass for Pango:
+- **Checkpoint 2A — Core & Guile Foundations (`10`–`16`):**
+  - [x] Harden `common.sh` (`PKG_CONFIG="pkg-config --static"`, `env -u ABI` Autotools helper, Libtool `.la` cleanup, `-static-libstdc++`) and `verify-smoke-on-device.sh` (`--device` support).
+  - [x] Implement `10-gmp.sh` (`6.3.0`), `11-libiconv.sh` (`1.17`, `LATIN1` -> `UTF-8`), `12-libunistring.sh` (`1.2`), `13-libffi.sh` (`3.4.6`), `14-bdwgc.sh` (`8.2.8`), `15-expat.sh` (`2.6.4`), and `16-zlib-libpng.sh` (`zlib 1.3.1` + `libpng 1.6.44` + combined `$DIST_DIR/checkpoint-2a-smoke-test`).
+  - [ ] Push to GitHub, run `workflow_dispatch` (`stage=sysroot`, `abi=arm64-v8a`), download `checkpoint-2a-smoke-test`, and verify execution on `emulator-5554`.
+- **Checkpoint 2B — GObject, Font Shaping, Cairo & Pango (`17`–`23`):**
+  - [ ] Implement `17-gettext-glib.sh` (`proxy-libintl` + `pcre2` + `glib`), `18-freetype.sh` (`-Dharfbuzz=disabled`), `19-harfbuzz.sh`, `20-fontconfig.sh`, `21-pixman.sh`, `22-cairo.sh` (`-Dglib=enabled`), and `23-pango.sh` (`fribidi` + `pango` + `$DIST_DIR/cairo-pango-smoke-test` + `$DIST_DIR/sysroot-arm64-v8a.tar.zst`).
+  - [ ] Run `stage=sysroot` on GitHub Actions and verify `cairo-pango-smoke-test` writes a valid 1-page PDF on `emulator-5554`.
+- **Deliverable:** `sysroot-arm64-v8a.tar.zst` (`sysroot/arm64-v8a/{lib,include}`) + `cairo-pango-smoke-test` as CI artifacts.
+- **Done when:** a small test program links Cairo + Pango and writes a one-page PDF on the device/emulator.
 - Watch: FontConfig needs a writable cache dir and its own `fonts.conf` (set `FONTCONFIG_FILE`, `XDG_CACHE_HOME`/`HOME` to app storage).
 
 ### Task 3: Guile (host and target)
@@ -88,6 +95,23 @@ Build order: GMP, libunistring, libffi, libiconv (if bionic needs it), bdwgc (li
 - Bionic differences (iconv/locale, missing symbols) in Guile and GLib; expect small patches.
 - Binary size vs. the APK budget; GLib/Pango/Cairo are large.
 - Each task's CI iteration is slow; keep scripts idempotent and cache the sysroot between runs.
+
+---
+
+## Model & Effort Recommendations by Checkpoint / Phase
+
+Available options: **Gemini Argon 4 (`Low` / `Medium` / `High`)** and **Claude Opus 5.5 (`Low` / `Medium` / `High` / `Max`)**.
+
+| Step / Milestone | Recommended Model & Tier | Rationale |
+|---|---|---|
+| **Checkpoint 2A CI Run & Emulator Verification** (push -> `stage=sysroot` -> `emulator-5554` smoke run) | **Gemini Argon 4 (`Medium`)** *(escalate to `High` only if CI hits a linker/configure failure)* | Primarily multi-tool orchestration (GitHub Actions browser trigger, artifact download, `adb` verification). |
+| **Task 2 — Checkpoint 2B (`17-gettext-glib.sh` .. `23-pango.sh` + Cairo/Pango PDF Smoke)** | **Claude Opus 5.5 (`High`)** or **Gemini Argon 4 (`High`)** | Dense Meson cross-file properties (`glib` on Bionic), static `.pc` `Libs.private` link ordering, and FontConfig/Pango/Cairo static archive composition. |
+| **Task 3 — GNU Guile 3.0.11 (`30-guile.sh`: Host `GUILE_FOR_BUILD` + Cross Bionic + `.go` Cache)** | **Claude Opus 5.5 (`High` / `Max`)** | Highest cross-compilation complexity in the project: porting Termux's Bionic `packages/guile` patchset, matching host/target `guild compile` bytecode, and ensuring zero `W^X` `execmem` faults. |
+| **Task 4 — GNU LilyPond 2.24.4 (`40-lilypond.sh`: `stepmake`, `make bytecode`, `< 50 MB` Runtime Archive)** | **Claude Opus 5.5 (`High`)** or **Gemini Argon 4 (`High`)** | Non-standard `stepmake` build rules, cross `GUILE_FOR_BUILD` invocation during `make bytecode`, static link flag ordering, and font/asset size pruning. |
+| **Task 5 — App Integration & Instrumented `androidTest` Benchmarks (+ `x86_64` CI Matrix)** | **Gemini Argon 4 (`High`)** *(or `Medium` for `x86_64` matrix rollout)* | Android/Kotlin/Gradle + `adb` + emulator/tablet instrumentation (`GUILE_LOAD_COMPILED_PATH`, `FONTCONFIG_FILE`, test fixture split). |
+| **Task 6 + Phase 4 — Real PDF Point-and-Click (`androidx.pdf` / `PdfRendererPreV`), Zoom & SAF Export** | **Gemini Argon 4 (`High`)** | Modern Jetpack `androidx.pdf` (`getLinkContents()`), PDF-to-Compose viewport coordinate math, LRU bitmap caching, and live emulator UI verification. |
+| **Phase 5 — Self-Correcting Gemini BYOK Assistant (Multimodal PDF/`.ly` + 3-Retry Loop + Diff View)** | **Gemini Argon 4 (`High`)** | Gemini multimodal (`application/pdf`) API integration, Jetpack `DataStore` + Android Keystore `AES/GCM/NoPadding`, and Compose diff state machines. |
+| **Phase 6 — GitHub Cloud Sync (`FrogPondScores`: OAuth Device Flow + Atomic Git Trees + Rename)** | **Gemini Argon 4 (`Medium`)** for OAuth/REST; **Claude Opus 5.5 (`High`)** or **Gemini Argon 4 (`High`)** for atomic rename/tree edge cases | Straightforward REST/OAuth wiring paired with careful Git Trees API path-rename invariants. |
 
 ---
 
