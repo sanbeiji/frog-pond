@@ -48,7 +48,7 @@ if ! is_step_done "$STEP" || [[ ! -f "$SYSROOT/lib/libpangocairo-1.0.a" || ! -f 
     -Dfreetype=enabled \
     -Dcairo=enabled \
     -Dxft=disabled \
-    -Dthai=disabled
+    -Dlibthai=disabled
   ninja -C "$WORK_DIR/pango-build" -j"$NPROC"
   ninja -C "$WORK_DIR/pango-build" install
 

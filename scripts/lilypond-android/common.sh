@@ -98,8 +98,31 @@ setup_ndk_toolchain() {
 
   export BUILD_TRIPLE="${BUILD_TRIPLE:-$(gcc -dumpmachine 2>/dev/null || echo x86_64-linux-gnu)}"
   export PATH="$HOST_PREFIX/bin:$TOOLCHAIN/bin:$PATH"
-  export CC="$TOOLCHAIN/bin/${NDK_TRIPLE}-clang"
-  export CXX="$TOOLCHAIN/bin/${NDK_TRIPLE}-clang++"
+  export REAL_CC="$TOOLCHAIN/bin/${NDK_TRIPLE}-clang"
+  export REAL_CXX="$TOOLCHAIN/bin/${NDK_TRIPLE}-clang++"
+  export CC="$HOST_PREFIX/bin/${NDK_TRIPLE}-clang-sysroot"
+  export CXX="$HOST_PREFIX/bin/${NDK_TRIPLE}-clang++-sysroot"
+
+  # Wrap target NDK Clang with LIBRARY_PATH and C_INCLUDE_PATH scoped strictly to target invocations
+  # so Meson's `clang --print-search-dirs` / `find_library('iconv')` / `find_library('intl')`
+  # discover $SYSROOT/lib/*.a and $SYSROOT/include/*.h without polluting host `gcc` (CC_FOR_BUILD).
+  cat > "$CC" <<EOF
+#!/usr/bin/env bash
+export LIBRARY_PATH="$SYSROOT/lib\${LIBRARY_PATH:+:\$LIBRARY_PATH}"
+export C_INCLUDE_PATH="$SYSROOT/include\${C_INCLUDE_PATH:+:\$C_INCLUDE_PATH}"
+exec "$REAL_CC" "\$@"
+EOF
+  chmod 0755 "$CC"
+
+  cat > "$CXX" <<EOF
+#!/usr/bin/env bash
+export LIBRARY_PATH="$SYSROOT/lib\${LIBRARY_PATH:+:\$LIBRARY_PATH}"
+export C_INCLUDE_PATH="$SYSROOT/include\${C_INCLUDE_PATH:+:\$C_INCLUDE_PATH}"
+export CPLUS_INCLUDE_PATH="$SYSROOT/include\${CPLUS_INCLUDE_PATH:+:\$CPLUS_INCLUDE_PATH}"
+exec "$REAL_CXX" "\$@"
+EOF
+  chmod 0755 "$CXX"
+
   export CPP="$CC -E"
   export AR="$TOOLCHAIN/bin/llvm-ar"
   export AS="$TOOLCHAIN/bin/llvm-as"
@@ -232,7 +255,6 @@ run_meson_setup() {
     --libdir="lib" \
     --buildtype=release \
     --default-library=static \
-    --prefer-static \
     "$@"
 }
 

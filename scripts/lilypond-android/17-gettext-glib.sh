@@ -120,23 +120,25 @@ Cflags: -I\${includedir}
 EOF
 
 # 2. Build static PCRE2 (libpcre2-8.a) with JIT disabled for Android W^X compliance
-fetch_source "17-pcre2" \
-  "https://github.com/PCRE2Project/pcre2/releases/download/pcre2-${PCRE2_VER}/${PCRE2_ARCHIVE}" \
-  "$PCRE2_ARCHIVE"
+if [[ ! -f "$SYSROOT/lib/libpcre2-8.a" ]]; then
+  fetch_source "17-pcre2" \
+    "https://github.com/PCRE2Project/pcre2/releases/download/pcre2-${PCRE2_VER}/${PCRE2_ARCHIVE}" \
+    "$PCRE2_ARCHIVE"
 
-extract_source "$SRC_CACHE/$PCRE2_ARCHIVE" "$WORK_DIR/pcre2-src"
-pushd "$WORK_DIR/pcre2-src" >/dev/null
-run_autotools_configure \
-  --with-pic \
-  --enable-pcre2-8 \
-  --disable-pcre2-16 \
-  --disable-pcre2-32 \
-  --disable-jit \
-  --disable-docs
-make -j"$NPROC"
-make install
-popd >/dev/null
-clean_libtool_la_files
+  extract_source "$SRC_CACHE/$PCRE2_ARCHIVE" "$WORK_DIR/pcre2-src"
+  pushd "$WORK_DIR/pcre2-src" >/dev/null
+  run_autotools_configure \
+    --with-pic \
+    --enable-pcre2-8 \
+    --disable-pcre2-16 \
+    --disable-pcre2-32 \
+    --disable-jit \
+    --disable-docs
+  make -j"$NPROC"
+  make install
+  popd >/dev/null
+  clean_libtool_la_files
+fi
 
 # 3. Build static GLib / GObject / GIO via Meson
 fetch_source "17-glib" \
