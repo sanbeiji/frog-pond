@@ -94,7 +94,7 @@ int main(void) {
 }
 EOF
 
-CAIRO_FLAGS="$($PKG_CONFIG --cflags --libs cairo-gobject cairo-pdf cairo fontconfig freetype2 pixman-1 png16 zlib expat gobject-2.0 glib-2.0)"
+CAIRO_FLAGS="$($PKG_CONFIG --cflags --libs cairo-gobject cairo-pdf cairo fontconfig freetype2 pixman-1 libpng16 zlib expat gobject-2.0 glib-2.0)"
 # shellcheck disable=SC2086
 compile_and_verify_c_smoke "$STEP" "$SMOKE_SRC" $CAIRO_FLAGS -liconv -lcharset -lintl -lm
 mark_step_done "$STEP"

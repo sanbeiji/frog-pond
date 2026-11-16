@@ -195,7 +195,7 @@ int main(int argc, char **argv) {
 EOF
 
 OUT_SMOKE="$DIST_DIR/cairo-pango-smoke-test"
-PANGO_CAIRO_FLAGS="$($PKG_CONFIG --cflags --libs pangocairo pangoft2 pango cairo-gobject cairo-pdf cairo fontconfig harfbuzz-gobject harfbuzz freetype2 fribidi pixman-1 png16 zlib expat gio-2.0 gobject-2.0 gmodule-2.0 glib-2.0 libpcre2-8)"
+PANGO_CAIRO_FLAGS="$($PKG_CONFIG --cflags --libs pangocairo pangoft2 pango cairo-gobject cairo-pdf cairo fontconfig harfbuzz-gobject harfbuzz freetype2 fribidi pixman-1 libpng16 zlib expat gio-2.0 gobject-2.0 gmodule-2.0 glib-2.0 libpcre2-8)"
 
 echo "==> [$STEP] Linking Task 2 deliverable Cairo + Pango PDF smoke binary..."
 # shellcheck disable=SC2086

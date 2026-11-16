@@ -41,16 +41,17 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Cache NDK, sysroot, host tools, and source tarballs
-        uses: actions/cache@v4
+      - name: Restore NDK, sysroot, host tools, and source tarballs cache
+        uses: actions/cache/restore@v4
         with:
           path: |
             build/lilypond-android/ndk
             build/lilypond-android/sources
             build/lilypond-android/host
             build/lilypond-android/sysroot/${{ env.ABI }}
-          key: lilypond-android-${{ env.ABI }}-${{ hashFiles('scripts/lilypond-android/**') }}
+          key: lilypond-android-${{ env.ABI }}-${{ hashFiles('scripts/lilypond-android/**') }}-${{ github.run_id }}
           restore-keys: |
+            lilypond-android-${{ env.ABI }}-${{ hashFiles('scripts/lilypond-android/**') }}-
             lilypond-android-${{ env.ABI }}-
 
       - name: Install host build dependencies
@@ -68,6 +69,17 @@ jobs:
         run: |
           chmod +x scripts/lilypond-android/*.sh
           ./scripts/lilypond-android/build-all.sh "${STAGE}"
+
+      - name: Save NDK, sysroot, host tools, and source tarballs cache
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            build/lilypond-android/ndk
+            build/lilypond-android/sources
+            build/lilypond-android/host
+            build/lilypond-android/sysroot/${{ env.ABI }}
+          key: lilypond-android-${{ env.ABI }}-${{ hashFiles('scripts/lilypond-android/**') }}-${{ github.run_id }}
 
       - name: Upload NDK build artifacts (${{ env.ABI }})
         uses: actions/upload-artifact@v4
