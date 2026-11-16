@@ -133,7 +133,7 @@ EOF
   export OBJDUMP="$TOOLCHAIN/bin/llvm-objdump"
   export READELF="$TOOLCHAIN/bin/llvm-readelf"
 
-  export COMMON_CFLAGS="-O2 -fPIC -ffunction-sections -fdata-sections -I$SYSROOT/include"
+  export COMMON_CFLAGS="-O2 -fPIC -ffunction-sections -fdata-sections -Wno-error=format-security -Wno-error=format-nonliteral -I$SYSROOT/include"
   export COMMON_CXXFLAGS="$COMMON_CFLAGS"
   export COMMON_CPPFLAGS="-I$SYSROOT/include"
   export COMMON_LDFLAGS="-L$SYSROOT/lib -Wl,--gc-sections -Wl,-z,max-page-size=16384"
@@ -220,8 +220,8 @@ ranlib = '$RANLIB'
 pkgconfig = 'pkg-config'
 
 [built-in options]
-c_args = ['-O2', '-fPIC', '-ffunction-sections', '-fdata-sections', '-I$SYSROOT/include']
-cpp_args = ['-O2', '-fPIC', '-ffunction-sections', '-fdata-sections', '-I$SYSROOT/include']
+c_args = ['-O2', '-fPIC', '-ffunction-sections', '-fdata-sections', '-Wno-error=format-security', '-Wno-error=format-nonliteral', '-I$SYSROOT/include']
+cpp_args = ['-O2', '-fPIC', '-ffunction-sections', '-fdata-sections', '-Wno-error=format-security', '-Wno-error=format-nonliteral', '-I$SYSROOT/include']
 c_link_args = ['-L$SYSROOT/lib', '-Wl,--gc-sections', '-Wl,-z,max-page-size=16384']
 cpp_link_args = ['-L$SYSROOT/lib', '-Wl,--gc-sections', '-Wl,-z,max-page-size=16384', '-static-libstdc++']
 

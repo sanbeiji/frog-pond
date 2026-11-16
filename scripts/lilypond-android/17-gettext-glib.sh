@@ -33,26 +33,32 @@ cat > "$SYSROOT/include/libintl.h" << 'EOF'
 #ifndef _LIBINTL_H
 #define _LIBINTL_H 1
 
+#if defined(__GNUC__) || defined(__clang__)
+# define _INTL_FORMAT_ARG(n) __attribute__((__format_arg__(n)))
+#else
+# define _INTL_FORMAT_ARG(n)
+#endif
+
 #ifdef __cplusplus
 extern "C" {
 #endif
 
-char *gettext(const char *msgid);
-char *dgettext(const char *domainname, const char *msgid);
-char *dcgettext(const char *domainname, const char *msgid, int category);
-char *ngettext(const char *msgid1, const char *msgid2, unsigned long int n);
-char *dngettext(const char *domainname, const char *msgid1, const char *msgid2, unsigned long int n);
-char *dcngettext(const char *domainname, const char *msgid1, const char *msgid2, unsigned long int n, int category);
+char *gettext(const char *msgid) _INTL_FORMAT_ARG(1);
+char *dgettext(const char *domainname, const char *msgid) _INTL_FORMAT_ARG(2);
+char *dcgettext(const char *domainname, const char *msgid, int category) _INTL_FORMAT_ARG(2);
+char *ngettext(const char *msgid1, const char *msgid2, unsigned long int n) _INTL_FORMAT_ARG(1) _INTL_FORMAT_ARG(2);
+char *dngettext(const char *domainname, const char *msgid1, const char *msgid2, unsigned long int n) _INTL_FORMAT_ARG(2) _INTL_FORMAT_ARG(3);
+char *dcngettext(const char *domainname, const char *msgid1, const char *msgid2, unsigned long int n, int category) _INTL_FORMAT_ARG(2) _INTL_FORMAT_ARG(3);
 char *textdomain(const char *domainname);
 char *bindtextdomain(const char *domainname, const char *dirname);
 char *bind_textdomain_codeset(const char *domainname, const char *codeset);
 
-char *libintl_gettext(const char *msgid);
-char *libintl_dgettext(const char *domainname, const char *msgid);
-char *libintl_dcgettext(const char *domainname, const char *msgid, int category);
-char *libintl_ngettext(const char *msgid1, const char *msgid2, unsigned long int n);
-char *libintl_dngettext(const char *domainname, const char *msgid1, const char *msgid2, unsigned long int n);
-char *libintl_dcngettext(const char *domainname, const char *msgid1, const char *msgid2, unsigned long int n, int category);
+char *libintl_gettext(const char *msgid) _INTL_FORMAT_ARG(1);
+char *libintl_dgettext(const char *domainname, const char *msgid) _INTL_FORMAT_ARG(2);
+char *libintl_dcgettext(const char *domainname, const char *msgid, int category) _INTL_FORMAT_ARG(2);
+char *libintl_ngettext(const char *msgid1, const char *msgid2, unsigned long int n) _INTL_FORMAT_ARG(1) _INTL_FORMAT_ARG(2);
+char *libintl_dngettext(const char *domainname, const char *msgid1, const char *msgid2, unsigned long int n) _INTL_FORMAT_ARG(2) _INTL_FORMAT_ARG(3);
+char *libintl_dcngettext(const char *domainname, const char *msgid1, const char *msgid2, unsigned long int n, int category) _INTL_FORMAT_ARG(2) _INTL_FORMAT_ARG(3);
 char *libintl_textdomain(const char *domainname);
 char *libintl_bindtextdomain(const char *domainname, const char *dirname);
 char *libintl_bind_textdomain_codeset(const char *domainname, const char *codeset);
