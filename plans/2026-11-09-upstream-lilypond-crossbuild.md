@@ -1,7 +1,7 @@
 # Plan: Replace the stand-in compiler with real GNU LilyPond (Android NDK build)
 
 **Date:** 2026-11-09
-**Status:** Task 0 & Task 1 complete; Task 2 Checkpoint 2A (`10`–`16`) implemented, awaiting CI `stage=sysroot` run + `emulator-5554` verification.
+**Status:** Task 0, Task 1 & Task 2 Checkpoint 2A verified; Task 2 Checkpoint 2B (`17`–`23`) implemented, awaiting CI `stage=sysroot` run + `emulator-5554` PDF verification.
 **Why:** `lilypond-compiler/native/lilypond_cairo_driver.cpp` (the current `liblilypond.so`) is a small C++ stand-in. It draws notes/stems/barlines only: no beaming (`[ ]` is ignored), slurs, ties, dynamics, key signatures or chords, and its MIDI/PDF are approximations. The app architecture (subprocess contract, asset unpacker, diagnostics parsing, Point-and-Click) was built so the real binary can drop into the same slot.
 
 Each task below is self-contained: it states its deliverable and how to know it is done, so work can stop and resume (or change models) between tasks. **Update the checkbox and the "Findings" notes under a task when finishing it.**
@@ -59,9 +59,10 @@ Reordered so `glib`/`gobject` builds *before* `harfbuzz` and `cairo`, enabling `
 - **Checkpoint 2A — Core & Guile Foundations (`10`–`16`):**
   - [x] Harden `common.sh` (`PKG_CONFIG="pkg-config --static"`, `env -u ABI` Autotools helper, Libtool `.la` cleanup, `-static-libstdc++`) and `verify-smoke-on-device.sh` (`--device` support).
   - [x] Implement `10-gmp.sh` (`6.3.0`), `11-libiconv.sh` (`1.17`, `LATIN1` -> `UTF-8`), `12-libunistring.sh` (`1.2`), `13-libffi.sh` (`3.4.6`), `14-bdwgc.sh` (`8.2.8`), `15-expat.sh` (`2.6.4`), and `16-zlib-libpng.sh` (`zlib 1.3.1` + `libpng 1.6.44` + combined `$DIST_DIR/checkpoint-2a-smoke-test`).
-  - [ ] Push to GitHub, run `workflow_dispatch` (`stage=sysroot`, `abi=arm64-v8a`), download `checkpoint-2a-smoke-test`, and verify execution on `emulator-5554`.
+  - [x] Push to GitHub, run `workflow_dispatch` (`stage=sysroot`, `abi=arm64-v8a`), download `checkpoint-2a-smoke-test`, and verify execution on `emulator-5554`.
+  - **Findings (completed 2026-11-15):** GitHub Actions Run #3 (`f44f311`, `arm64-v8a / sysroot`) succeeded on the first run in `2m 34s`. Downloaded `lilypond-android-arm64-v8a-sysroot.zip`, verified `checkpoint-2a-smoke-test` (`1.5 MB` stripped, `LOAD align 2**14` 16 KB aligned, `NEEDED libm.so, libdl.so, libc.so`), and executed on `emulator-5554`: `Checkpoint 2A Smoke OK | gmp=6.3.0 | iconv=Café | ffi=42 | gc=gc-ok | expat=expat_2.6.4 | png=10644 | zlib=1.3.1`.
 - **Checkpoint 2B — GObject, Font Shaping, Cairo & Pango (`17`–`23`):**
-  - [ ] Implement `17-gettext-glib.sh` (`proxy-libintl` + `pcre2` + `glib`), `18-freetype.sh` (`-Dharfbuzz=disabled`), `19-harfbuzz.sh`, `20-fontconfig.sh`, `21-pixman.sh`, `22-cairo.sh` (`-Dglib=enabled`), and `23-pango.sh` (`fribidi` + `pango` + `$DIST_DIR/cairo-pango-smoke-test` + `$DIST_DIR/sysroot-arm64-v8a.tar.zst`).
+  - [x] Implement `17-gettext-glib.sh` (`proxy-libintl` + `pcre2` + `glib`), `18-freetype.sh` (`-Dharfbuzz=disabled`), `19-harfbuzz.sh`, `20-fontconfig.sh`, `21-pixman.sh`, `22-cairo.sh` (`-Dglib=enabled`), and `23-pango.sh` (`fribidi` + `pango` + `$DIST_DIR/cairo-pango-smoke-test` + `$DIST_DIR/sysroot-arm64-v8a.tar.zst`).
   - [ ] Run `stage=sysroot` on GitHub Actions and verify `cairo-pango-smoke-test` writes a valid 1-page PDF on `emulator-5554`.
 - **Deliverable:** `sysroot-arm64-v8a.tar.zst` (`sysroot/arm64-v8a/{lib,include}`) + `cairo-pango-smoke-test` as CI artifacts.
 - **Done when:** a small test program links Cairo + Pango and writes a one-page PDF on the device/emulator.

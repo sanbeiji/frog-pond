@@ -59,9 +59,10 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y \
             autoconf automake autopoint bison build-essential cmake curl \
-            flex gettext git gperf libffi-dev libgc-dev libgmp-dev \
-            libltdl-dev libtool-bin libunistring-dev meson ninja-build \
-            pkg-config python3 texinfo unzip xz-utils zstd
+            flex gettext git gperf libffi-dev libgc-dev libglib2.0-dev-bin \
+            libgmp-dev libltdl-dev libtool-bin libunistring-dev meson \
+            ninja-build pkg-config python3 python3-packaging texinfo unzip \
+            xz-utils zstd
 
       - name: Run LilyPond Android NDK build stage
         run: |

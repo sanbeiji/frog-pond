@@ -25,6 +25,7 @@ RUN apt-get update && apt-get install -y \
     gperf \
     libffi-dev \
     libgc-dev \
+    libglib2.0-dev-bin \
     libgmp-dev \
     libltdl-dev \
     libtool-bin \
@@ -33,6 +34,7 @@ RUN apt-get update && apt-get install -y \
     ninja-build \
     pkg-config \
     python3 \
+    python3-packaging \
     texinfo \
     unzip \
     xz-utils \

@@ -204,6 +204,10 @@ cpp_link_args = ['-L$SYSROOT/lib', '-Wl,--gc-sections', '-Wl,-z,max-page-size=16
 
 [properties]
 needs_exe_wrapper = true
+growing_stack = false
+have_c99_vsnprintf = true
+have_c99_snprintf = true
+have_unix98_printf = true
 pkg_config_libdir = '$SYSROOT/lib/pkgconfig:$SYSROOT/share/pkgconfig'
 
 [host_machine]
@@ -213,6 +217,23 @@ cpu = '$MESON_CPU'
 endian = 'little'
 EOF
   echo "$cross_file"
+}
+
+run_meson_setup() {
+  local build_dir="$1"
+  local src_dir="$2"
+  shift 2
+  local cross_file
+  cross_file="$(write_meson_cross_file)"
+  rm -rf "$build_dir"
+  env -u ABI meson setup "$build_dir" "$src_dir" \
+    --cross-file="$cross_file" \
+    --prefix="$SYSROOT" \
+    --libdir="lib" \
+    --buildtype=release \
+    --default-library=static \
+    --prefer-static \
+    "$@"
 }
 
 verify_elf_bionic_and_16k() {
