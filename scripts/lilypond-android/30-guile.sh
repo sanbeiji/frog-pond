@@ -137,24 +137,29 @@ else
   # Mirror modern Gnulib (`rpl_timezone_t`) by namespacing Gnulib's replacement type + functions in `lib/time.in.h`
   # and passing `ac_cv_type_timezone_t=no` below.
   python3 - "$TARGET_SRC/lib/time.in.h" << 'PYEOF'
-import pathlib, re, sys
+import pathlib, sys
 
 path = pathlib.Path(sys.argv[1])
 text = path.read_text(encoding="utf-8")
-pattern = re.compile(r"(^\s*#\s*if\s+!GNULIB_defined_timezone_t\s*\n)", re.MULTILINE)
-replacement = (
-    r"\1"
-    "#   define timezone_t rpl_timezone_t\n"
-    "#   define tzalloc rpl_tzalloc\n"
-    "#   define tzfree rpl_tzfree\n"
-    "#   define localtime_rz rpl_localtime_rz\n"
-    "#   define mktime_z rpl_mktime_z\n"
-)
-patched, count = pattern.subn(replacement, text, count=1)
+needle = "typedef struct tm_zone *timezone_t;\n"
+count = text.count(needle)
 if count != 1:
-    sys.stderr.write(f"Error: expected 1 `!GNULIB_defined_timezone_t` guard in {path}, matched {count}\n")
+    sys.stderr.write(f"Error: expected 1 `{needle.strip()}` in {path}, matched {count}\n")
     sys.exit(1)
-path.write_text(patched, encoding="utf-8")
+replacement = (
+    "#  undef timezone_t\n"
+    "#  define timezone_t rpl_timezone_t\n"
+    "#  undef tzalloc\n"
+    "#  define tzalloc rpl_tzalloc\n"
+    "#  undef tzfree\n"
+    "#  define tzfree rpl_tzfree\n"
+    "#  undef localtime_rz\n"
+    "#  define localtime_rz rpl_localtime_rz\n"
+    "#  undef mktime_z\n"
+    "#  define mktime_z rpl_mktime_z\n"
+    + needle
+)
+path.write_text(text.replace(needle, replacement, 1), encoding="utf-8")
 print(f"==> [30-guile] Patched {path} with rpl_timezone_t / rpl_mktime_z namespace guards.")
 PYEOF
 
