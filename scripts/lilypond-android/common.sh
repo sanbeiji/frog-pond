@@ -130,6 +130,7 @@ EOF
   export RANLIB="$TOOLCHAIN/bin/llvm-ranlib"
   export STRIP="$TOOLCHAIN/bin/llvm-strip"
   export NM="$TOOLCHAIN/bin/llvm-nm"
+  export OBJCOPY="$TOOLCHAIN/bin/llvm-objcopy"
   export OBJDUMP="$TOOLCHAIN/bin/llvm-objdump"
   export READELF="$TOOLCHAIN/bin/llvm-readelf"
 

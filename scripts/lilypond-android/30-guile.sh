@@ -127,16 +127,49 @@ else
   target_start=$SECONDS
   TARGET_SRC="$WORK_DIR/target-src"
   extract_source "$SRC_CACHE/$ARCHIVE" "$TARGET_SRC"
+
+  # Android NDK r27c's <time.h> unconditionally defines `typedef struct __timezone_t* timezone_t;`
+  # across all API levels while guarding `tzalloc`, `tzfree`, `localtime_rz`, and `mktime_z` behind
+  # `__ANDROID_API__ >= 35`. Guile 3.0.11's bundled Gnulib only checks `ac_cv_type_timezone_t`:
+  #   - If yes: Gnulib skips `lib/time_rz.c` and leaves `mktime_z` undeclared on API 30 (`nstrftime.c` fails).
+  #   - If no:  Gnulib compiles `lib/time_rz.c` but emits `typedef struct tm_zone *timezone_t;`, which
+  #             collides with Bionic's `struct __timezone_t*` typedef (and with API 35+ libc.so at runtime).
+  # Mirror modern Gnulib (`rpl_timezone_t`) by namespacing Gnulib's replacement type + functions in `lib/time.in.h`
+  # and passing `ac_cv_type_timezone_t=no` below.
+  python3 - "$TARGET_SRC/lib/time.in.h" << 'PYEOF'
+import pathlib, re, sys
+
+path = pathlib.Path(sys.argv[1])
+text = path.read_text(encoding="utf-8")
+pattern = re.compile(r"(^\s*#\s*if\s+!GNULIB_defined_timezone_t\s*\n)", re.MULTILINE)
+replacement = (
+    r"\1"
+    "#   define timezone_t rpl_timezone_t\n"
+    "#   define tzalloc rpl_tzalloc\n"
+    "#   define tzfree rpl_tzfree\n"
+    "#   define localtime_rz rpl_localtime_rz\n"
+    "#   define mktime_z rpl_mktime_z\n"
+)
+patched, count = pattern.subn(replacement, text, count=1)
+if count != 1:
+    sys.stderr.write(f"Error: expected 1 `!GNULIB_defined_timezone_t` guard in {path}, matched {count}\n")
+    sys.exit(1)
+path.write_text(patched, encoding="utf-8")
+print(f"==> [30-guile] Patched {path} with rpl_timezone_t / rpl_mktime_z namespace guards.")
+PYEOF
+
   pushd "$TARGET_SRC" >/dev/null
 
   # Clang 16+ promotes these diagnostics to errors by default; keep them as warnings for Guile/gnulib.
   GUILE_TARGET_CFLAGS="$COMMON_CFLAGS -Wno-error=incompatible-function-pointer-types -Wno-error=int-conversion -Wno-error=incompatible-pointer-types"
 
   # --disable-jit: Guile's VM interprets bytecode only, so no writable+executable JIT pages are ever
-  # mapped under Android 11+ SELinux. VAR=value arguments are exported to configure by Autoconf.
+  # mapped under Android 11+ SELinux. --disable-lto avoids embedding Clang 18 fat-LTO bitcode in libguile-3.0.a.
+  # VAR=value arguments are exported to configure by Autoconf.
   if ! run_autotools_configure \
       --with-pic \
       --disable-jit \
+      --disable-lto \
       --disable-nls \
       --disable-error-on-warning \
       --with-libgmp-prefix="$SYSROOT" \
@@ -154,7 +187,9 @@ else
       gl_cv_func_posix_spawn_secure_exec=yes \
       gl_cv_func_posix_spawnp_secure_exec=yes \
       ac_cv_type_complex_double=no \
+      ac_cv_type_timezone_t=no \
       ac_cv_search_clock_getcpuclockid=no \
+      ac_cv_func_clock_getcpuclockid=no \
       ac_cv_func_GC_move_disappearing_link=yes \
       ac_cv_func_GC_is_heap_ptr=yes \
       ac_cv_func_malloc_0_nonnull=yes \
