@@ -66,6 +66,13 @@ jobs:
             libgmp-dev libltdl-dev libtool-bin libunistring-dev meson \
             ninja-build pkg-config python3 python3-packaging texinfo unzip \
             xz-utils zstd
+          if [[ "${STAGE}" == "lilypond" || "${STAGE}" == "all" ]]; then
+            sudo apt-get install -y \
+              fontforge fonts-texgyre fonts-urw-base35 libcairo2-dev \
+              libfontconfig1-dev libfreetype-dev libglib2.0-dev \
+              libpango1.0-dev libpng-dev t1utils texlive-base \
+              texlive-metapost
+          fi
 
       - name: Run LilyPond Android NDK build stage
         run: |

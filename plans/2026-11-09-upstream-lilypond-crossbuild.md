@@ -1,7 +1,7 @@
 # Plan: Replace the stand-in compiler with real GNU LilyPond (Android NDK build)
 
 **Date:** 2026-11-09
-**Status:** Task 0, Task 1, Task 2 (`10`–`23`) & Task 3 (`30-guile.sh`: Guile 3.0.11 host + Android cross-build + `.go` runtime + `libguile-3.0.a` embedding) complete & verified on `emulator-5554`; ready for Task 4 (`40-lilypond.sh`).
+**Status:** Tasks 0–3 complete & verified on `emulator-5554`; Task 4 (`40-lilypond.sh` + `verify-lilypond-on-device.sh`) implemented, awaiting CI `stage=lilypond` run + `emulator-5554` verification.
 **Why:** `lilypond-compiler/native/lilypond_cairo_driver.cpp` (the current `liblilypond.so`) is a small C++ stand-in. It draws notes/stems/barlines only: no beaming (`[ ]` is ignored), slurs, ties, dynamics, key signatures or chords, and its MIDI/PDF are approximations. The app architecture (subprocess contract, asset unpacker, diagnostics parsing, Point-and-Click) was built so the real binary can drop into the same slot.
 
 Each task below is self-contained: it states its deliverable and how to know it is done, so work can stop and resume (or change models) between tasks. **Update the checkbox and the "Findings" notes under a task when finishing it.**
@@ -101,9 +101,16 @@ Reordered so `glib`/`gobject` builds *before* `harfbuzz` and `cairo`, enabling `
   - JIT stays disabled for now (decision record). If Task 4 benchmarks miss the `< 3 s` target, re-evaluate `--enable-jit` once in-app (`untrusted_app`) behavior can be measured.
 
 ### Task 4: LilyPond itself
-- [ ] Configure/make LilyPond with docs, Python tooling and Ghostscript disabled; install to a staging dir; strip (`llvm-strip --strip-unneeded`).
-- [ ] Package runtime data (`scm/`, `ly/`, `ps/` if needed, Emmentaler + a text font) into `lilypond-runtime.tar.gz`; check size against the budget (< 50 MB compressed download, < 120 MB installed).
+- [x] Configure/make LilyPond with docs, Python tooling and Ghostscript disabled; install to a staging dir; strip (`llvm-strip --strip-unneeded`).
+- [x] Package runtime data (`scm/`, `ly/`, `ps/` if needed, Emmentaler + a text font) into `lilypond-runtime.tar.gz`; check size against the budget (< 50 MB compressed download, < 120 MB installed).
+- [ ] Run `workflow_dispatch` (`stage=lilypond`, `abi=arm64-v8a`), download `lilypond-android-arm64-v8a-lilypond`, and run `verify-lilypond-on-device.sh --device emulator-5554`.
 - **Done when:** `lilypond -dbackend=cairo` compiles each of the 6 starter templates to a PDF + MIDI on the tablet in < 3 s (the design plan's benchmark).
+- **Implementation notes (`40-lilypond.sh` & `verify-lilypond-on-device.sh`, 2026-11-17):**
+  - **Two-phase host + target build (mirroring upstream `release/binaries/lib/lilypond.py`):**
+    1. **Phase 1 (CI-cached in `$HOST_PREFIX/lilypond-2.24.4`):** Builds native `x86_64` LilyPond 2.24.4 linked against our cached host Guile 3.0.11, running `make all`, `make bytecode` (`GUILE_AUTO_COMPILE=1 $(LILYPOND_BINARY) compile.ly`), and `make install install-bytecode`. Generates all platform-independent Emmentaler OTF music fonts (`mf/out/emmentaler-*.otf`) and Guile 3.0.11 `ccache/lily/*.go` bytecode (64-bit little-endian `.go` files are identical for `x86_64` and `arm64-v8a`).
+    2. **Phase 2 (Android NDK cross-build):** Stages host `FlexLexer.h` alone (`--with-flexlexer-dir`), configures with `--enable-cairo-backend --disable-documentation --disable-debugging --without-extractpdfmark GUILE_FLAVOR=guile-3.0` and `-static-libstdc++ -fPIE -pie` (avoiding `--enable-static-gxx`, which hardcodes GCC's `libstdc++.a`), and builds `flower` + `lily/out/lilypond` (`AR=$AR RANLIB=$RANLIB`).
+    3. **Phase 3 (artifacts + budgets):** Strips `liblilypond.so` (verifying Bionic + 16 KB `LOAD` alignment + zero non-system `DT_NEEDED`), bundles `share/lilypond/2.24.4/{ly,scm,ps,fonts}`, 24 URW Base35 + TeX Gyre text OTFs, Guile `3.0` `.scm` + `.go`, self-contained `etc/fonts/fonts.conf` (`<cachedir prefix="xdg">fontconfig</cachedir>` -> `$LILYPOND_DATADIR/fontconfig` via `setup_guile_env()`), and `etc/relocate/*.reloc` into `lilypond-runtime.tar.gz` (`etc share lib` tar order + `.go` mtime > `.scm` mtime), enforcing `< 50 MiB` compressed and `< 120 MiB` installed budgets.
+  - **Runtime env contract note for Task 5:** When `liblilypond.so` lives in `nativeLibraryDir` separate from `filesDir/lilypond-runtime`, set **both** `LILYPOND_DATADIR=$RUNTIME_DIR/share/lilypond/2.24.4` and `LILYPOND_LIBDIR=$RUNTIME_DIR/lib/lilypond/2.24.4` alongside `GUILE_LOAD_PATH`, `GUILE_LOAD_COMPILED_PATH`, `GUILE_AUTO_COMPILE=0`, `FONTCONFIG_FILE`, and `FONTCONFIG_PATH` (`lily/relocate.cc` derives `lilypond_libdir` from `LILYPOND_LIBDIR`).
 
 ### Task 5: Integrate into the app
 - [ ] Drop the real binary into `lilypond-compiler/src/main/jniLibs/arm64-v8a/liblilypond.so` and the new archive into `assets/`.
