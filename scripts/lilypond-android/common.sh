@@ -163,14 +163,56 @@ fetch_source() {
   fi
   echo "==> [$name] Downloading $url..."
   if ! curl -fL --retry 3 --connect-timeout 20 "$url" -o "$out.tmp"; then
-    if [[ -n "$fallback_url" ]]; then
-      echo "==> [$name] Primary mirror failed; retrying fallback $fallback_url..."
-      curl -fL --retry 3 --connect-timeout 20 "$fallback_url" -o "$out.tmp"
-    else
+    if [[ -z "$fallback_url" ]]; then
+      rm -f "$out.tmp"
+      return 1
+    fi
+    echo "==> [$name] Primary mirror failed; retrying fallback $fallback_url..."
+    # Explicit returns keep this correct even when called from an `if` (where errexit is suspended).
+    if ! curl -fL --retry 3 --connect-timeout 20 "$fallback_url" -o "$out.tmp"; then
+      rm -f "$out.tmp"
       return 1
     fi
   fi
   mv "$out.tmp" "$out"
+}
+
+# Runs a command in a pristine *host* (build machine) environment: the Android NDK compilers,
+# target CFLAGS/LDFLAGS, sysroot pkg-config paths, and ABI variable cannot leak into host builds
+# such as the native GUILE_FOR_BUILD toolchain.
+run_host_env() {
+  env -i \
+    HOME="${HOME:-/tmp}" \
+    PATH="$HOST_PREFIX/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin" \
+    LANG=C.UTF-8 \
+    LC_ALL=C.UTF-8 \
+    TERM=dumb \
+    SHELL=/bin/bash \
+    TMPDIR="${TMPDIR:-/tmp}" \
+    "$@"
+}
+
+# Prints the tail of an Autotools config.log so CI logs show *why* ./configure failed.
+dump_config_log() {
+  local log="${1:-config.log}"
+  if [[ -f "$log" ]]; then
+    echo "==> Last 150 lines of $log:" >&2
+    tail -n 150 "$log" >&2 || true
+  else
+    echo "==> No config.log found at $log" >&2
+  fi
+}
+
+# Runs a parallel make; on failure, retries serially with V=1 so the first real error is
+# readable in CI logs (and so a rare parallel-build race does not fail the whole job).
+# Usage: run_make_with_serial_retry <label> <make-command...> [make args...]
+run_make_with_serial_retry() {
+  local label="$1"
+  shift
+  if ! "$@" -j"$NPROC"; then
+    echo "==> Parallel make for $label failed; retrying serially (V=1) for clear diagnostics..." >&2
+    "$@" -j1 V=1
+  fi
 }
 
 extract_source() {

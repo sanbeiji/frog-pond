@@ -1,7 +1,7 @@
 # Plan: Replace the stand-in compiler with real GNU LilyPond (Android NDK build)
 
 **Date:** 2026-11-09
-**Status:** Task 0, Task 1 & Task 2 (Checkpoints 2A & 2B: `10`–`23`) complete & verified on `emulator-5554`; Task 3 (`30-guile.sh`) next.
+**Status:** Task 0, Task 1 & Task 2 (Checkpoints 2A & 2B: `10`–`23`) complete & verified on `emulator-5554`; Task 3 (`30-guile.sh`) implemented, awaiting CI `stage=guile` run + `emulator-5554` verification.
 **Why:** `lilypond-compiler/native/lilypond_cairo_driver.cpp` (the current `liblilypond.so`) is a small C++ stand-in. It draws notes/stems/barlines only: no beaming (`[ ]` is ignored), slurs, ties, dynamics, key signatures or chords, and its MIDI/PDF are approximations. The app architecture (subprocess contract, asset unpacker, diagnostics parsing, Point-and-Click) was built so the real binary can drop into the same slot.
 
 Each task below is self-contained: it states its deliverable and how to know it is done, so work can stop and resume (or change models) between tasks. **Update the checkbox and the "Findings" notes under a task when finishing it.**
@@ -73,9 +73,23 @@ Reordered so `glib`/`gobject` builds *before* `harfbuzz` and `cairo`, enabling `
 - Watch: FontConfig needs a writable cache dir and its own `fonts.conf` (set `FONTCONFIG_FILE`, `XDG_CACHE_HOME`/`HOME` to app storage).
 
 ### Task 3: Guile (host and target)
-- [ ] Build **host Guile** (same version as target; the ARM64 CI/host can build it natively for the build machine) and **cross Guile** for Android.
-- [ ] Pre-compile `.go` files; ship them with the runtime data (`GUILE_LOAD_COMPILED_PATH`).
+- [x] Build **host Guile** (same version as target; the ARM64 CI/host can build it natively for the build machine) and **cross Guile** for Android.
+- [x] Pre-compile `.go` files; ship them with the runtime data (`GUILE_LOAD_COMPILED_PATH`).
+- [ ] Run `workflow_dispatch` (`stage=guile`, `abi=arm64-v8a`), download `lilypond-android-arm64-v8a-guile`, and run `verify-guile-on-device.sh --device emulator-5554`.
 - **Done when:** on the tablet, `guile -c '(display (+ 1 2))'` prints `3` and loads a precompiled module.
+- **Implementation (2026-11-16, `30-guile.sh`):**
+  - **Research inputs:** Guile 3.0.11 was released 2025-12-01. Termux's `packages/guile` builds 3.0.11 for Bionic with **no source patches**, only configure cache overrides (`ac_cv_func_posix_spawn{,p}=yes`, `gl_cv_func_posix_spawn_works=yes`, `gl_cv_func_posix_spawnp_secure_exec=yes`, `ac_cv_type_complex_double=no`, `ac_cv_search_clock_getcpuclockid`, `ac_cv_func_GC_move_disappearing_link=yes`, `ac_cv_func_GC_is_heap_ptr=yes`) plus `LIBS=-landroid-spawn` for its API 24 floor. We reuse the overrides and drop `libandroid-spawn` (Bionic has `posix_spawn` from API 28; we target 30). We pass `ac_cv_search_clock_getcpuclockid=no` (Autoconf's standard "not found" value) instead of Termux's `false`.
+  - **Phase 1 – host Guile:** native `guile-3.0.11` is configured/built in a pristine environment (`run_host_env`: `env -i`, no NDK `CC`/`CFLAGS`/`PKG_CONFIG_*`/`ABI` leakage) into `build/lilypond-android/host` (CI-cached; JIT left on to speed up compiling the target's `.go` files). A `guile-for-build` wrapper (sets `LD_LIBRARY_PATH`) is the `GUILE_FOR_BUILD`; `$HOST_PREFIX/bin/guild` is available for Task 4.
+  - **Phase 2 – target Guile:** `--host=aarch64-linux-android --disable-shared --enable-static --with-pic --disable-jit --disable-nls --with-lib{gmp,unistring,iconv}-prefix=$SYSROOT`, `CC_FOR_BUILD=gcc` (for `gen-scmconfig`), and Clang 16+ type-mismatch diagnostics demoted from errors. Installs `libguile-3.0.a`, `guile-3.0.pc`, `include/guile/3.0`, `bin/guile`, `share/guile/3.0/*.scm` and `lib/guile/3.0/ccache/*.go` into the sysroot.
+  - **Phase 3 – artifacts (always):** stripped `guile` (verified Bionic PIE, 16 KB `LOAD` alignment, and no `libguile`/`libgc`/`libgmp`/`libffi`/`libunistring`/`libiconv` in `DT_NEEDED`); `guile-embed-smoke-test` (a C program linked purely via `pkg-config --static guile-3.0` that calls `scm_with_guile` + `scm_c_eval_string` and loads `(ice-9 regex)`, proving Task 4 can embed `libguile-3.0.a`); `guile-runtime-<abi>.tar.gz` (`bin/guile`, `share/guile/3.0`, `lib/guile/3.0/ccache`, no hardlinks, every `.go` given a strictly newer mtime than every `.scm`); and `guile-build-info.txt` (sizes, file counts, source sha256, pkg-config flags).
+  - **CI:** `build-all.sh guile` now re-runs `00`/`1x`/`2x` first (they skip when stamps are restored from cache) so the stage also works from a cold cache; job timeout raised to 300 min for the one-time host build; cache keys include `run_attempt`; a `-diagnostics` artifact uploads `config.log`/`meson-log.txt` when a run fails; `fetch_source` now fails cleanly when both mirrors fail.
+- **Runtime contract (on device / Task 5):** `GUILE_LOAD_COMPILED_PATH=<runtime>/lib/guile/3.0/ccache`, optional `GUILE_LOAD_PATH=<runtime>/share/guile/3.0`, `GUILE_AUTO_COMPILE=0`, `LANG=C.UTF-8`, writable `HOME` and `XDG_CACHE_HOME`.
+- **Implications for Tasks 4 and 5 (from this task's research):**
+  - **Never strip `.go` files.** They are ELF containers for Guile bytecode; Termux shipped a broken Guile when its packaging step stripped them (termux-packages #14806). AGP's `stripDebugDebugSymbols` only touches `jniLibs/*.so`, so `.go` files inside the assets tarball are safe.
+  - **Guile skips stale `.go` files.** With `GUILE_AUTO_COMPILE=0`, a `.go` older than its `.scm` is ignored and the source is *interpreted* (very slow). `LilyPondCompilerService.extractTarStream` currently does not restore tar mtimes. Task 5 must restore mtimes from the tar header, or ship **`.go`-only** runtimes (Guile loads compiled files directly when no source is on the load path; `verify-guile-on-device.sh` checks this "pure `.go`" mode, which also roughly halves runtime size).
+  - The app's tar extractor only handles regular files and directories; runtime tarballs are therefore built with `--hard-dereference` and contain no links.
+  - `.go` bytecode depends only on word size and endianness, which is why upstream ships one `prebuilt/64-bit-little-endian` set for all such CPUs. If LilyPond's `make bytecode` needs to *run* `lilypond` (impossible for an Android binary on the CI host), Task 4 can compile LilyPond's `.go` files with a host-native build and ship them unchanged for `arm64-v8a`.
+  - JIT stays disabled for now (decision record). If Task 4 benchmarks miss the `< 3 s` target, re-evaluate `--enable-jit` once in-app (`untrusted_app`) behavior can be measured.
 
 ### Task 4: LilyPond itself
 - [ ] Configure/make LilyPond with docs, Python tooling and Ghostscript disabled; install to a staging dir; strip (`llvm-strip --strip-unneeded`).
@@ -97,8 +111,9 @@ Reordered so `glib`/`gobject` builds *before* `harfbuzz` and `cairo`, enabling `
 
 ## Risks to watch
 - Guile bootstrap during cross-compilation (host/target version match, `.go` generation) is the most likely time sink.
+- The first `stage=guile` CI run is long (estimate 30–60 min on a 2-vCPU private-repo runner: native host Guile build plus cross-compiling ~1,000 modules to `.go`). Later runs reuse the cached host Guile and the installed target Guile.
 - Bionic differences (iconv/locale, missing symbols) in Guile and GLib; expect small patches.
-- Binary size vs. the APK budget; GLib/Pango/Cairo are large.
+- Binary size vs. the APK budget; GLib/Pango/Cairo are large. The full Guile runtime (`.scm` + `.go`) is several tens of MB uncompressed; plan to ship `.go`-only and prune unused modules (`guile-build-info.txt` records the real numbers).
 - Each task's CI iteration is slow; keep scripts idempotent and cache the sysroot between runs.
 
 ---

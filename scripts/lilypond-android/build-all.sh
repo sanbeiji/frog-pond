@@ -33,6 +33,8 @@ run_stage_scripts() {
   done
 }
 
+# Later stages re-run the earlier stage scripts too. They skip quickly when their stamps are already
+# present in the restored CI cache, and rebuild their prerequisites if the cache was cold.
 case "$STAGE" in
   smoke)
     run_stage_scripts "00-ndk-smoke-test.sh"
@@ -41,12 +43,9 @@ case "$STAGE" in
     run_stage_scripts "00-ndk-smoke-test.sh" "1[0-9]-*.sh" "2[0-9]-*.sh"
     ;;
   guile)
-    run_stage_scripts "3[0-9]-*.sh"
+    run_stage_scripts "00-ndk-smoke-test.sh" "1[0-9]-*.sh" "2[0-9]-*.sh" "3[0-9]-*.sh"
     ;;
-  lilypond)
-    run_stage_scripts "4[0-9]-*.sh"
-    ;;
-  all)
+  lilypond|all)
     run_stage_scripts "00-ndk-smoke-test.sh" "1[0-9]-*.sh" "2[0-9]-*.sh" "3[0-9]-*.sh" "4[0-9]-*.sh"
     ;;
   *)

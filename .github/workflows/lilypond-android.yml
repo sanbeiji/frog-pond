@@ -31,6 +31,8 @@ jobs:
   build-ndk:
     name: "NDK Build (${{ inputs.abi || 'arm64-v8a' }} / ${{ inputs.stage || 'smoke' }})"
     runs-on: ubuntu-24.04
+    # The first `guile` run builds a native host Guile and then cross-compiles every module to .go.
+    timeout-minutes: 300
     env:
       ABI: ${{ inputs.abi || 'arm64-v8a' }}
       STAGE: ${{ inputs.stage || 'smoke' }}
@@ -49,7 +51,7 @@ jobs:
             build/lilypond-android/sources
             build/lilypond-android/host
             build/lilypond-android/sysroot/${{ env.ABI }}
-          key: lilypond-android-${{ env.ABI }}-${{ hashFiles('scripts/lilypond-android/**') }}-${{ github.run_id }}
+          key: lilypond-android-${{ env.ABI }}-${{ hashFiles('scripts/lilypond-android/**') }}-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: |
             lilypond-android-${{ env.ABI }}-${{ hashFiles('scripts/lilypond-android/**') }}-
             lilypond-android-${{ env.ABI }}-
@@ -79,7 +81,7 @@ jobs:
             build/lilypond-android/sources
             build/lilypond-android/host
             build/lilypond-android/sysroot/${{ env.ABI }}
-          key: lilypond-android-${{ env.ABI }}-${{ hashFiles('scripts/lilypond-android/**') }}-${{ github.run_id }}
+          key: lilypond-android-${{ env.ABI }}-${{ hashFiles('scripts/lilypond-android/**') }}-${{ github.run_id }}-${{ github.run_attempt }}
 
       - name: Upload NDK build artifacts (${{ env.ABI }})
         uses: actions/upload-artifact@v4
@@ -89,3 +91,14 @@ jobs:
             build/lilypond-android/dist/${{ env.ABI }}/*
           if-no-files-found: error
           retention-days: 14
+
+      - name: Upload configure/meson logs on failure (${{ env.ABI }})
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: lilypond-android-${{ env.ABI }}-${{ env.STAGE }}-diagnostics
+          path: |
+            build/lilypond-android/work/${{ env.ABI }}/**/config.log
+            build/lilypond-android/work/${{ env.ABI }}/**/meson-logs/meson-log.txt
+          if-no-files-found: ignore
+          retention-days: 7
