@@ -1,7 +1,7 @@
 # Plan: Replace the stand-in compiler with real GNU LilyPond (Android NDK build)
 
 **Date:** 2026-11-09
-**Status:** Task 0, Task 1 & Task 2 Checkpoint 2A verified; Task 2 Checkpoint 2B (`17`–`23`) implemented, awaiting CI `stage=sysroot` run + `emulator-5554` PDF verification.
+**Status:** Task 0, Task 1 & Task 2 (Checkpoints 2A & 2B: `10`–`23`) complete & verified on `emulator-5554`; Task 3 (`30-guile.sh`) next.
 **Why:** `lilypond-compiler/native/lilypond_cairo_driver.cpp` (the current `liblilypond.so`) is a small C++ stand-in. It draws notes/stems/barlines only: no beaming (`[ ]` is ignored), slurs, ties, dynamics, key signatures or chords, and its MIDI/PDF are approximations. The app architecture (subprocess contract, asset unpacker, diagnostics parsing, Point-and-Click) was built so the real binary can drop into the same slot.
 
 Each task below is self-contained: it states its deliverable and how to know it is done, so work can stop and resume (or change models) between tasks. **Update the checkbox and the "Findings" notes under a task when finishing it.**
@@ -63,7 +63,11 @@ Reordered so `glib`/`gobject` builds *before* `harfbuzz` and `cairo`, enabling `
   - **Findings (completed 2026-11-15):** GitHub Actions Run #3 (`f44f311`, `arm64-v8a / sysroot`) succeeded on the first run in `2m 34s`. Downloaded `lilypond-android-arm64-v8a-sysroot.zip`, verified `checkpoint-2a-smoke-test` (`1.5 MB` stripped, `LOAD align 2**14` 16 KB aligned, `NEEDED libm.so, libdl.so, libc.so`), and executed on `emulator-5554`: `Checkpoint 2A Smoke OK | gmp=6.3.0 | iconv=Café | ffi=42 | gc=gc-ok | expat=expat_2.6.4 | png=10644 | zlib=1.3.1`.
 - **Checkpoint 2B — GObject, Font Shaping, Cairo & Pango (`17`–`23`):**
   - [x] Implement `17-gettext-glib.sh` (`proxy-libintl` + `pcre2` + `glib`), `18-freetype.sh` (`-Dharfbuzz=disabled`), `19-harfbuzz.sh`, `20-fontconfig.sh`, `21-pixman.sh`, `22-cairo.sh` (`-Dglib=enabled`), and `23-pango.sh` (`fribidi` + `pango` + `$DIST_DIR/cairo-pango-smoke-test` + `$DIST_DIR/sysroot-arm64-v8a.tar.zst`).
-  - [ ] Run `stage=sysroot` on GitHub Actions and verify `cairo-pango-smoke-test` writes a valid 1-page PDF on `emulator-5554`.
+  - [x] Run `stage=sysroot` on GitHub Actions and verify `cairo-pango-smoke-test` writes a valid 1-page PDF on `emulator-5554`.
+  - **Findings (completed 2026-11-16):**
+    - GitHub Actions Run #11 (`23a5ad1`, `arm64-v8a / sysroot`) succeeded in `7m 13s`, producing `lilypond-android-arm64-v8a-sysroot.zip` (`13.5 MB`, containing `sysroot-arm64-v8a.tar.zst` at `9.5 MB` and `cairo-pango-smoke-test` at `6.6 MB` stripped).
+    - Verified `cairo-pango-smoke-test` ELF headers (`elf64-littleaarch64`, all 4 `LOAD` segments `align 2**14` = 16 KB, only Bionic `libc.so`, `libdl.so`, `libm.so` in `DT_NEEDED`).
+    - Executed `cairo-pango-smoke-test` on `emulator-5554` (`Pixel Tablet`), pulled `/data/local/tmp/frogpond-task2-smoke.pdf` (`5,672 bytes`), visually verified rendered PangoCairo text (`"FrogPond Task 2 Cairo + Pango PDF Smoke"`) + 5-line vector staff + notehead, and decompressed PDF 1.7 `/ObjStm` object `12 0 obj` confirming Cairo 1.18.2 emitted `<< /Type /Annot /Subtype /Link /Rect [ 135 673 145 683 ] /A << /Type /Action /S /URI /URI (textedit://task2.ly:12:4:4) >> >>`. (Note for Task 6: Cairo 1.18 defaults to PDF 1.7 `FlateDecode`-compressed `/ObjStm` streams for `/Annot` objects unless `CAIRO_PDF_VERSION_1_4` is set, so Task 6's PDF link reader should either use `androidx.pdf` `getLinkContents()` or inflate `/ObjStm` streams.)
 - **Deliverable:** `sysroot-arm64-v8a.tar.zst` (`sysroot/arm64-v8a/{lib,include}`) + `cairo-pango-smoke-test` as CI artifacts.
 - **Done when:** a small test program links Cairo + Pango and writes a one-page PDF on the device/emulator.
 - Watch: FontConfig needs a writable cache dir and its own `fonts.conf` (set `FONTCONFIG_FILE`, `XDG_CACHE_HOME`/`HOME` to app storage).

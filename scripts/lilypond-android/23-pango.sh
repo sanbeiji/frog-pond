@@ -111,6 +111,8 @@ int main(int argc, char **argv) {
         fprintf(stderr, "cairo_pdf_surface_create failed\n");
         return 11;
     }
+    /* Restrict smoke PDF to 1.4 so /Annot /Link dictionaries are written uncompressed (no /ObjStm) */
+    cairo_pdf_surface_restrict_to_version(surface, CAIRO_PDF_VERSION_1_4);
 
     cairo_t *cr = cairo_create(surface);
 
