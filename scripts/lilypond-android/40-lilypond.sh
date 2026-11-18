@@ -160,9 +160,12 @@ fi
 # ---------------------------------------------------------------------------------------------
 # Phase 2: Target Android NDK cross-build ($SYSROOT/bin/lilypond)
 # ---------------------------------------------------------------------------------------------
+CAIRO_INSTALLED_VER="$($PKG_CONFIG --modversion cairo)"
+TARGET_LILY_STAMP_KEY="${LILYPOND_VERSION}-cairo-${CAIRO_INSTALLED_VER}"
+
 target_lilypond_complete() {
   is_step_done "$STEP" \
-    && [[ "$(cat "$STAMP_DIR/${STEP}.version" 2>/dev/null || true)" == "$LILYPOND_VERSION" ]] \
+    && [[ "$(cat "$STAMP_DIR/${STEP}.version" 2>/dev/null || true)" == "$TARGET_LILY_STAMP_KEY" ]] \
     && [[ -x "$SYSROOT/bin/lilypond" ]]
 }
 
@@ -226,7 +229,7 @@ else
   popd >/dev/null
 
   rm -rf "$TARGET_SRC" "$TARGET_BUILD"
-  echo "$LILYPOND_VERSION" > "$STAMP_DIR/${STEP}.version"
+  echo "$TARGET_LILY_STAMP_KEY" > "$STAMP_DIR/${STEP}.version"
   mark_step_done "$STEP"
   echo "==> [$STEP] Target LilyPond ${LILYPOND_VERSION} cross-compiled in $(( SECONDS - target_start ))s."
 fi
@@ -370,6 +373,7 @@ MAX_INSTALLED_BYTES=$(( 120 * 1024 * 1024 ))
   echo "lilypond_version=$LILYPOND_VERSION"
   echo "lilypond_source_sha256=$ARCHIVE_SHA256"
   echo "guile_version=$GUILE_VERSION"
+  echo "cairo_version=$CAIRO_INSTALLED_VER"
   echo "abi=$ABI"
   echo "android_api=$ANDROID_API"
   echo "cairo_backend=enabled"

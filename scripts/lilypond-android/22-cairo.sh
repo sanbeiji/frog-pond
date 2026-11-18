@@ -10,20 +10,29 @@ source "$SCRIPT_DIR/common.sh"
 setup_ndk_toolchain
 
 STEP="22-cairo"
-CAIRO_VER="1.18.2"
+# Cairo 1.18.4 includes MR !595 ("cff: Don't fail if no local subs", Cairo #870), fixing
+# CAIRO_STATUS_NO_MEMORY when subsetting CFF OpenType fonts without LocalSubrs such as
+# LilyPond's `emmentaler-brace.otf` (used by PianoStaff curly braces).
+CAIRO_VER="1.18.4"
 ARCHIVE="cairo-${CAIRO_VER}.tar.xz"
 WORK_DIR="$BUILD_WORK/$STEP"
 
-if is_step_done "$STEP" && [[ -f "$SYSROOT/lib/libcairo.a" && -f "$SYSROOT/lib/libcairo-gobject.a" ]]; then
-  echo "==> [$STEP] Already built in $SYSROOT, skipping."
+if is_step_done "$STEP" \
+  && [[ "$(cat "$STAMP_DIR/${STEP}.version" 2>/dev/null || true)" == "$CAIRO_VER" ]] \
+  && [[ -f "$SYSROOT/lib/libcairo.a" && -f "$SYSROOT/lib/libcairo-gobject.a" ]]; then
+  echo "==> [$STEP] Cairo ${CAIRO_VER} already built in $SYSROOT, skipping."
   exit 0
 fi
+
+# Invalidate downstream static-link consumers so Pango and LilyPond relink against the updated libcairo.a.
+rm -f "$STAMP_DIR/23-pango.done" "$STAMP_DIR/40-lilypond.done"
 
 fetch_source "$STEP" \
   "https://www.cairographics.org/releases/${ARCHIVE}" \
   "$ARCHIVE" \
   "https://gitlab.freedesktop.org/cairo/cairo/-/archive/${CAIRO_VER}/cairo-${CAIRO_VER}.tar.gz"
 
+rm -rf "$WORK_DIR/src" "$WORK_DIR/build"
 extract_source "$SRC_CACHE/$ARCHIVE" "$WORK_DIR/src"
 
 # In Cairo 1.18+, PDF/PS/SVG surfaces are automatically built whenever zlib + freetype are enabled.
@@ -33,6 +42,8 @@ run_meson_setup "$WORK_DIR/build" "$WORK_DIR/src" \
   -Dfreetype=enabled \
   -Dfontconfig=enabled \
   -Dglib=enabled \
+  -Dlzo=disabled \
+  -Ddwrite=disabled \
   -Dtee=disabled \
   -Dxlib=disabled \
   -Dxlib-xcb=disabled \
@@ -97,5 +108,6 @@ EOF
 CAIRO_FLAGS="$($PKG_CONFIG --cflags --libs cairo-gobject cairo-pdf cairo fontconfig freetype2 pixman-1 libpng16 zlib expat gobject-2.0 glib-2.0)"
 # shellcheck disable=SC2086
 compile_and_verify_c_smoke "$STEP" "$SMOKE_SRC" $CAIRO_FLAGS -liconv -lcharset -lintl -lm
+echo "$CAIRO_VER" > "$STAMP_DIR/${STEP}.version"
 mark_step_done "$STEP"
-echo "==> [$STEP] Static libcairo.a + libcairo-gobject.a installed to $SYSROOT/lib"
+echo "==> [$STEP] Static libcairo.a + libcairo-gobject.a (${CAIRO_VER}) installed to $SYSROOT/lib"
