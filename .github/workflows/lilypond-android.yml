@@ -76,8 +76,22 @@ jobs:
 
       - name: Run LilyPond Android NDK build stage
         run: |
+          set -o pipefail
           chmod +x scripts/lilypond-android/*.sh
-          ./scripts/lilypond-android/build-all.sh "${STAGE}"
+          mkdir -p build/lilypond-android
+          ./scripts/lilypond-android/build-all.sh "${STAGE}" 2>&1 | tee build/lilypond-android/build.log
+
+      - name: Publish failure tail to Job Summary
+        if: failure()
+        run: |
+          if [[ -f build/lilypond-android/build.log ]]; then
+            {
+              echo "### Last 100 lines of \`build.log\`"
+              echo '```text'
+              tail -n 100 build/lilypond-android/build.log
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
 
       - name: Save NDK, sysroot, host tools, and source tarballs cache
         if: always()

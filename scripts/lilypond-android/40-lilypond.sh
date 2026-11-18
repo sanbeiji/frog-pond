@@ -53,6 +53,30 @@ if [[ ! -f "$SYSROOT/lib/libguile-${GUILE_EFFECTIVE}.a" ]]; then
   exit 1
 fi
 
+# Both GNU libiconv.a / libcharset.a (localcharset.o) and libguile-3.0.a (libgnu_la-localcharset.o)
+# define `locale_charset`, while Guile also requires `environ_locale_charset` from its own
+# localcharset.o (see upstream release/binaries/lib/dependencies.py). Weaken `locale_charset` in
+# libiconv.a and libcharset.a so ld.lld cleanly selects Guile's strong (STB_GLOBAL) `locale_charset`
+# regardless of archive order or literal archive paths in `.pc` files, while keeping standalone
+# libiconv links working.
+weaken_locale_charset_in_archive() {
+  local archive="$1"
+  [[ -f "$archive" ]] || return 0
+  if "$NM" "$archive" 2>/dev/null | grep -q ' T locale_charset$'; then
+    local tmpdir
+    tmpdir="$(mktemp -d)"
+    pushd "$tmpdir" >/dev/null
+    "$AR" x "$archive" localcharset.o
+    "$OBJCOPY" --weaken-symbol=locale_charset localcharset.o
+    "$AR" r "$archive" localcharset.o
+    "$RANLIB" "$archive"
+    popd >/dev/null
+    rm -rf "$tmpdir"
+    echo "==> [$STEP] Weakened duplicate symbol locale_charset in $archive"
+  fi
+}
+weaken_locale_charset_in_archive "$SYSROOT/lib/libiconv.a"
+weaken_locale_charset_in_archive "$SYSROOT/lib/libcharset.a"
 # Ensure libpng.pc symlink exists alongside libpng16.pc for `PKG_CHECK_MODULES(LIBPNG, libpng >= 1.6.0)`.
 if [[ ! -e "$SYSROOT/lib/pkgconfig/libpng.pc" && -f "$SYSROOT/lib/pkgconfig/libpng16.pc" ]]; then
   ln -sf libpng16.pc "$SYSROOT/lib/pkgconfig/libpng.pc"
@@ -151,10 +175,9 @@ else
   TARGET_SRC="$WORK_DIR/target-src"
   TARGET_BUILD="$WORK_DIR/target-build"
   FLEXLEXER_DIR="$WORK_DIR/flexlexer"
-  LINK_LIBS_DIR="$WORK_DIR/link-libs"
   extract_source "$SRC_CACHE/$ARCHIVE" "$TARGET_SRC"
-  rm -rf "$TARGET_BUILD" "$FLEXLEXER_DIR" "$LINK_LIBS_DIR"
-  mkdir -p "$TARGET_BUILD" "$FLEXLEXER_DIR" "$LINK_LIBS_DIR"
+  rm -rf "$TARGET_BUILD" "$FLEXLEXER_DIR"
+  mkdir -p "$TARGET_BUILD" "$FLEXLEXER_DIR"
 
   # Mirror upstream release/binaries/lib/lilypond.py: stage FlexLexer.h alone so target NDK Clang++
   # gets Flex's C++ header without adding host /usr/include to target include paths.
@@ -164,22 +187,13 @@ else
   fi
   cp /usr/include/FlexLexer.h "$FLEXLEXER_DIR/FlexLexer.h"
 
-  # Both GNU libiconv.a (localcharset.o) and libguile-3.0.a (libgnu_la-localcharset.o) define
-  # `locale_charset`, while Guile also requires `environ_locale_charset` from its own localcharset.o
-  # (see upstream release/binaries/lib/dependencies.py). Stage a copy of libiconv.a without
-  # localcharset.o first in -L search order AND place -lguile-3.0 in EXTRA_LIBS ahead of @GLIB_LIBS@
-  # so Guile's implementation is the sole provider of `locale_charset`.
-  cp "$SYSROOT/lib/libiconv.a" "$LINK_LIBS_DIR/libiconv.a"
-  "$AR" d "$LINK_LIBS_DIR/libiconv.a" localcharset.o || true
-  "$RANLIB" "$LINK_LIBS_DIR/libiconv.a"
-
   pushd "$TARGET_BUILD" >/dev/null
   # Note: Do NOT pass --enable-static-gxx (which looks for GCC's libstdc++.a / -static-libgcc);
   # Android NDK Clang++ links LLVM's libc++_static.a + libc++abi.a cleanly via `-static-libstdc++`.
   TARGET_LILY_CFLAGS="$COMMON_CFLAGS -fPIE"
   TARGET_LILY_CXXFLAGS="$COMMON_CXXFLAGS -fPIE -Wno-conversion -Wno-sign-conversion -Wno-float-conversion -Wno-unknown-warning-option"
-  TARGET_LILY_LDFLAGS="-L$LINK_LIBS_DIR $COMMON_LDFLAGS $CXX_STATIC_LIBSTDCPP -pie -Wl,--undefined=environ_locale_charset"
-  TARGET_LILY_LIBS="-lintl -lz -lm -ldl"
+  TARGET_LILY_LDFLAGS="$COMMON_LDFLAGS $CXX_STATIC_LIBSTDCPP -pie"
+  TARGET_LILY_LIBS="-lintl -liconv -lcharset -lz -lm -ldl"
 
   if ! env -u ABI "$TARGET_SRC/configure" \
       --host="$TARGET_TRIPLE" \
@@ -201,10 +215,11 @@ else
 
   # Build only the C++ static support archive (`flower`) and the `lilypond` executable (`lily`).
   # Platform-independent fonts (`mf`), Scheme files (`scm`), and `.go` bytecode come from Phase 1.
-  # Explicitly pass AR and RANLIB because `flower/GNUmakefile` assigns `AR=ar`.
-  run_make_with_serial_retry "target flower" make -C flower AR="$AR" RANLIB="$RANLIB"
+  # Explicitly pass AR, RANLIB, CXXFLAGS, and LDFLAGS so environment exports from common.sh don't override them.
+  run_make_with_serial_retry "target flower" \
+    make -C flower AR="$AR" RANLIB="$RANLIB" CXXFLAGS="$TARGET_LILY_CXXFLAGS" LDFLAGS="$TARGET_LILY_LDFLAGS"
   run_make_with_serial_retry "target lilypond" \
-    make -C lily AR="$AR" RANLIB="$RANLIB" EXTRA_LIBS="-lguile-${GUILE_EFFECTIVE}" out/lilypond
+    make -C lily AR="$AR" RANLIB="$RANLIB" CXXFLAGS="$TARGET_LILY_CXXFLAGS" LDFLAGS="$TARGET_LILY_LDFLAGS" out/lilypond
 
   install -d "$SYSROOT/bin"
   install -m 0755 "$TARGET_BUILD/lily/out/lilypond" "$SYSROOT/bin/lilypond"
@@ -259,17 +274,20 @@ cp -R "$HOST_LILY_LIB/ccache" "$LILY_LIB_DST/"
 # 2. Bundle upstream LilyPond's exact 24 text OTFs (URW Base35 + TeX Gyre, matching release/binaries/lib/lilypond.py).
 URW_DIR="/usr/share/fonts/opentype/urw-base35"
 TEXGYRE_DIR="/usr/share/fonts/opentype/tex-gyre"
+if [[ ! -d "$TEXGYRE_DIR" && -d "/usr/share/texmf/fonts/opentype/public/tex-gyre" ]]; then
+  TEXGYRE_DIR="/usr/share/texmf/fonts/opentype/public/tex-gyre"
+fi
 for style in Roman BdIta Bold Italic; do
-  cp "$URW_DIR/C059-${style}.otf" "$LILY_SHARE_DST/fonts/otf/"
+  cp -L "$URW_DIR/C059-${style}.otf" "$LILY_SHARE_DST/fonts/otf/"
 done
 for family in NimbusMonoPS NimbusSans; do
   for style in Regular Bold BoldItalic Italic; do
-    cp "$URW_DIR/${family}-${style}.otf" "$LILY_SHARE_DST/fonts/otf/"
+    cp -L "$URW_DIR/${family}-${style}.otf" "$LILY_SHARE_DST/fonts/otf/"
   done
 done
 for family in cursor heros schola; do
   for style in regular bold bolditalic italic; do
-    cp "$TEXGYRE_DIR/texgyre${family}-${style}.otf" "$LILY_SHARE_DST/fonts/otf/"
+    cp -L "$TEXGYRE_DIR/texgyre${family}-${style}.otf" "$LILY_SHARE_DST/fonts/otf/"
   done
 done
 
@@ -331,7 +349,7 @@ find "$RUNTIME_STAGE/etc" "$RUNTIME_STAGE/share" -exec touch -d "@1767225600" {}
 find "$RUNTIME_STAGE/lib" -exec touch -d "@1767225660" {} +
 
 RUNTIME_TAR="$DIST_DIR/lilypond-runtime.tar.gz"
-tar --sort=name --owner=0 --group=0 --numeric-owner --hard-dereference \
+tar --sort=name --owner=0 --group=0 --numeric-owner --dereference --hard-dereference \
   -czf "$RUNTIME_TAR" -C "$RUNTIME_STAGE" etc share lib
 
 # 6. Collect metrics and enforce Task 4 size budgets (< 50 MiB compressed, < 120 MiB installed).
