@@ -54,8 +54,8 @@ enum class ScoreTemplate(
         \key g \major
         \time 3/4
         \tempo "Allegretto" 4 = 112
-        g4\mf b d | g2 fis8 e | d4 b g | a2 d,4 |
-        g4 b d | e2 g4 | fis8 e d4 fis | g2. \bar "|."
+        g4\mf b d | g2 fis8[ e] | d4 b g | a2 d,4 |
+        g4 b d | e2 g4 | fis8[ e] d4 fis | g2. \bar "|."
       }
 
       \score {

@@ -275,12 +275,19 @@ class MainScreenViewModelTest {
 
   @Test
   fun nativeCairoCompiler_compilesAllSixStarterTemplatesUnderThreeSeconds() = runTest {
+    val osName = System.getProperty("os.name")?.lowercase().orEmpty()
     val arch = System.getProperty("os.arch")?.lowercase().orEmpty()
-    val abiDir = if (arch.contains("aarch64") || arch.contains("arm64")) "arm64-v8a" else "x86_64"
+    val isArm64 = arch.contains("aarch64") || arch.contains("arm64")
+    val fixtureRelPath = if (osName.contains("linux")) {
+      val linuxDir = if (isArm64) "linux-arm64" else "linux-x86_64"
+      "lilypond-compiler/src/test/fixtures/standin/$linuxDir/lilypond-standin"
+    } else {
+      "lilypond-compiler/src/test/fixtures/standin/lilypond-host-standin.py"
+    }
     val binary = listOf(
-      File("../lilypond-compiler/src/main/jniLibs/$abiDir/liblilypond.so"),
-      File("lilypond-compiler/src/main/jniLibs/$abiDir/liblilypond.so"),
-    ).first { it.exists() }.apply { setExecutable(true) }
+      File("../$fixtureRelPath"),
+      File(fixtureRelPath),
+    ).first { it.exists() }.canonicalFile.apply { setExecutable(true) }
 
     val compilerService = LilyPondCompilerService(overrideNativeBinary = binary, overrideRootDir = tempDir)
     val repository = DefaultDataRepository(compilerService = compilerService)

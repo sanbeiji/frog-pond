@@ -17,6 +17,7 @@ android {
     targetSdk = 37
     versionCode = 1
     versionName = "1.0"
+    testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
 
   buildTypes {
@@ -36,9 +37,14 @@ android {
     shaders = false
   }
 
+  androidResources {
+    noCompress += "tgz"
+  }
+
   packaging {
     jniLibs {
       useLegacyPackaging = true
+      keepDebugSymbols += "**/liblilypond.so"
     }
     resources {
       excludes += "/META-INF/{AL2.0,LGPL2.1}"

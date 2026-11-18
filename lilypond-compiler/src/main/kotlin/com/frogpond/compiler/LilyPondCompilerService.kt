@@ -2,10 +2,13 @@ package com.frogpond.compiler
 
 import android.content.Context
 import java.io.BufferedInputStream
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
+import java.io.InputStream
 import java.util.concurrent.TimeUnit
 import java.util.zip.GZIPInputStream
+import java.util.zip.Inflater
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -42,9 +45,9 @@ data class LilyPondCompileResult(
 )
 
 /**
- * Manages unpacking the offline LilyPond 2.24.4 runtime data (`lilypond-runtime.tar.gz`)
+ * Manages unpacking the offline GNU LilyPond 2.24.4 + Guile 3.0.11 runtime (`lilypond-runtime.tar.gz`)
  * and executing `liblilypond.so` (`-dbackend=cairo`) in an isolated child process per compile
- * so 100% of native heap memory is reclaimed by the OS kernel immediately upon exit.
+ * so 100% of native C++/Scheme/BDW-GC heap memory is reclaimed by the OS kernel immediately upon exit.
  */
 class LilyPondCompilerService(
   private val context: Context? = null,
@@ -52,11 +55,19 @@ class LilyPondCompilerService(
   private val overrideRootDir: File? = null,
 ) {
   companion object {
-    private const val RUNTIME_VERSION = "2.24.4-cairo-v1"
-    private const val RUNTIME_ASSET_NAME = "lilypond-runtime.tar.gz"
+    const val LILYPOND_VERSION = "2.24.4"
+    const val GUILE_EFFECTIVE_VERSION = "3.0"
+    private const val RUNTIME_VERSION = "2.24.4-gnu-cairo-v1"
+    // Named .tgz rather than .tar.gz because Android's aapt2 automatically gunzips & strips any .gz asset!
+    private const val RUNTIME_ASSET_NAME = "lilypond-runtime.tgz"
     const val COMPILE_TIMEOUT_SECONDS = 15L
 
-    private val DIAGNOSTIC_REGEX = Regex("""^([^:\r\n]+):(\d+):(\d+):\s*(error|warning):\s*(.+)$""")
+    private val runtimeLock = Any()
+
+    private val DIAGNOSTIC_REGEX = Regex(
+      """^([^:\r\n]+):(\d+):(\d+):\s*(fatal error|programming error|error|warning):\s*(.+)$""",
+    )
+    private val TEXTEDIT_URI_REGEX = Regex("""textedit://[^\s)>\\]+""")
 
     fun parseCompilerDiagnostics(stderrOutput: String): List<NativeCompilerDiagnostic> {
       return stderrOutput
@@ -72,7 +83,7 @@ class LilyPondCompilerService(
             fileName = fileName,
             line = line,
             column = column,
-            isError = severity == "error",
+            isError = severity != "warning",
             message = message,
           )
         }
@@ -99,6 +110,229 @@ class LilyPondCompilerService(
           )
         }
     }
+
+    /**
+     * Extracts all `textedit://file:line:char:col` Point-and-Click URIs embedded in [pdfBytes],
+     * searching both uncompressed PDF object bytes and `FlateDecode`-compressed PDF 1.7 `/ObjStm`
+     * streams (emitted by Cairo 1.18+).
+     */
+    fun extractTexteditUrisFromPdf(pdfBytes: ByteArray): List<String> {
+      val found = LinkedHashSet<String>()
+      val rawLatin1 = String(pdfBytes, Charsets.ISO_8859_1)
+      TEXTEDIT_URI_REGEX.findAll(rawLatin1).forEach { found += it.value }
+
+      val streamMarker = "stream".toByteArray(Charsets.ISO_8859_1)
+      val endStreamMarker = "endstream".toByteArray(Charsets.ISO_8859_1)
+      var searchFrom = 0
+      while (searchFrom < pdfBytes.size) {
+        val streamIdx = indexOfBytes(pdfBytes, streamMarker, searchFrom)
+        if (streamIdx < 0) break
+        var dataStart = streamIdx + streamMarker.size
+        if (dataStart < pdfBytes.size && pdfBytes[dataStart] == '\r'.code.toByte()) dataStart++
+        if (dataStart < pdfBytes.size && pdfBytes[dataStart] == '\n'.code.toByte()) {
+          dataStart++
+          val endIdx = indexOfBytes(pdfBytes, endStreamMarker, dataStart)
+          if (endIdx > dataStart) {
+            var dataEnd = endIdx
+            if (dataEnd > dataStart && pdfBytes[dataEnd - 1] == '\n'.code.toByte()) dataEnd--
+            if (dataEnd > dataStart && pdfBytes[dataEnd - 1] == '\r'.code.toByte()) dataEnd--
+            inflatePdfStreamOrNull(pdfBytes, dataStart, dataEnd - dataStart)?.let { inflated ->
+              val text = String(inflated, Charsets.ISO_8859_1)
+              TEXTEDIT_URI_REGEX.findAll(text).forEach { found += it.value }
+            }
+            searchFrom = endIdx + endStreamMarker.size
+            continue
+          }
+        }
+        searchFrom = streamIdx + streamMarker.size
+      }
+      return found.toList()
+    }
+
+    private fun indexOfBytes(haystack: ByteArray, needle: ByteArray, startIndex: Int): Int {
+      if (needle.isEmpty() || haystack.size - startIndex < needle.size) return -1
+      val first = needle[0]
+      val limit = haystack.size - needle.size
+      var i = startIndex.coerceAtLeast(0)
+      while (i <= limit) {
+        if (haystack[i] == first) {
+          var j = 1
+          while (j < needle.size && haystack[i + j] == needle[j]) j++
+          if (j == needle.size) return i
+        }
+        i++
+      }
+      return -1
+    }
+
+    private fun inflatePdfStreamOrNull(data: ByteArray, offset: Int, length: Int): ByteArray? {
+      if (length <= 0) return null
+      return tryInflate(data, offset, length, nowrap = false)
+        ?: tryInflate(data, offset, length, nowrap = true)
+    }
+
+    private fun tryInflate(data: ByteArray, offset: Int, length: Int, nowrap: Boolean): ByteArray? {
+      val inflater = Inflater(nowrap)
+      return try {
+        inflater.setInput(data, offset, length)
+        val out = ByteArrayOutputStream(minOf(length * 4, 262_144))
+        val buf = ByteArray(8192)
+        var total = 0
+        while (!inflater.finished() && total < 8 * 1024 * 1024) {
+          val n = inflater.inflate(buf)
+          if (n <= 0) {
+            if (inflater.needsInput() || inflater.needsDictionary()) break
+          } else {
+            out.write(buf, 0, n)
+            total += n
+          }
+        }
+        if (total > 0) out.toByteArray() else null
+      } catch (_: Exception) {
+        null
+      } finally {
+        inflater.end()
+      }
+    }
+
+    internal fun extractTarStream(tarIn: InputStream, destDir: File) {
+      val canonicalDest = destDir.canonicalFile
+      val canonicalDestPrefix = canonicalDest.path + File.separator
+      val header = ByteArray(512)
+      val dirMtimes = ArrayList<Pair<File, Long>>()
+      var pendingLongName: String? = null
+
+      while (true) {
+        val bytesRead = readFullyOrEof(tarIn, header, 512)
+        if (bytesRead < 512) return
+        if (header.all { it == 0.toByte() }) break
+
+        val rawName = parseTarString(header, 0, 100)
+        val prefix = parseTarString(header, 345, 155)
+        val combinedName = pendingLongName ?: if (prefix.isNotEmpty()) "$prefix/$rawName" else rawName
+        pendingLongName = null
+
+        val size = parseTarOctal(header, 124, 12)
+        val mtimeSec = parseTarOctal(header, 136, 12)
+        val typeFlag = header[156].toInt().toChar()
+
+        when (typeFlag) {
+          'L' -> {
+            // GNU tar long-filename record: payload contains UTF-8 path for the next header
+            val nameBytes = ByteArray(size.toInt())
+            readFullyOrEof(tarIn, nameBytes, nameBytes.size)
+            skipTarPadding(tarIn, size)
+            pendingLongName = String(nameBytes, Charsets.UTF_8).trimEnd('\u0000', '\n', '\r')
+          }
+          'x', 'g' -> {
+            // POSIX PAX extended header: skip payload + padding
+            skipExactBytes(tarIn, size)
+            skipTarPadding(tarIn, size)
+          }
+          '5' -> {
+            if (combinedName.isNotEmpty()) {
+              val outDir = resolveSafeTarTarget(canonicalDest, canonicalDestPrefix, combinedName)
+              outDir.mkdirs()
+              if (mtimeSec > 0L) dirMtimes += outDir to (mtimeSec * 1000L)
+            }
+            skipExactBytes(tarIn, size)
+            skipTarPadding(tarIn, size)
+          }
+          '0', '\u0000' -> {
+            if (combinedName.endsWith("/")) {
+              val outDir = resolveSafeTarTarget(canonicalDest, canonicalDestPrefix, combinedName)
+              outDir.mkdirs()
+              if (mtimeSec > 0L) dirMtimes += outDir to (mtimeSec * 1000L)
+              skipExactBytes(tarIn, size)
+              skipTarPadding(tarIn, size)
+            } else if (combinedName.isNotEmpty()) {
+              val outFile = resolveSafeTarTarget(canonicalDest, canonicalDestPrefix, combinedName)
+              outFile.parentFile?.mkdirs()
+              FileOutputStream(outFile).use { fos ->
+                var remaining = size
+                val buf = ByteArray(16_384)
+                while (remaining > 0L) {
+                  val toRead = minOf(remaining, buf.size.toLong()).toInt()
+                  val n = tarIn.read(buf, 0, toRead)
+                  if (n <= 0) break
+                  fos.write(buf, 0, n)
+                  remaining -= n
+                }
+              }
+              if (mtimeSec > 0L) {
+                outFile.setLastModified(mtimeSec * 1000L)
+              }
+              skipTarPadding(tarIn, size)
+            } else {
+              skipExactBytes(tarIn, size)
+              skipTarPadding(tarIn, size)
+            }
+          }
+          else -> {
+            skipExactBytes(tarIn, size)
+            skipTarPadding(tarIn, size)
+          }
+        }
+      }
+
+      // Restore directory mtimes last (in reverse depth order) after all child files are written.
+      for (i in dirMtimes.indices.reversed()) {
+        val (dir, mtimeMs) = dirMtimes[i]
+        dir.setLastModified(mtimeMs)
+      }
+    }
+
+    private fun resolveSafeTarTarget(
+      canonicalDest: File,
+      canonicalDestPrefix: String,
+      entryName: String,
+    ): File {
+      val candidate = File(canonicalDest, entryName).canonicalFile
+      if (candidate != canonicalDest && !candidate.path.startsWith(canonicalDestPrefix)) {
+        throw SecurityException("Tar entry outside target directory: $entryName")
+      }
+      return candidate
+    }
+
+    private fun parseTarString(header: ByteArray, offset: Int, length: Int): String {
+      var end = offset
+      val max = offset + length
+      while (end < max && header[end] != 0.toByte()) end++
+      return String(header, offset, end - offset, Charsets.UTF_8).trim()
+    }
+
+    private fun parseTarOctal(header: ByteArray, offset: Int, length: Int): Long {
+      val s = parseTarString(header, offset, length).trim('\u0000', ' ')
+      return s.toLongOrNull(8) ?: 0L
+    }
+
+    private fun readFullyOrEof(input: InputStream, buffer: ByteArray, length: Int): Int {
+      var total = 0
+      while (total < length) {
+        val r = input.read(buffer, total, length - total)
+        if (r < 0) return total
+        total += r
+      }
+      return total
+    }
+
+    private fun skipTarPadding(tarIn: InputStream, size: Long) {
+      val padding = (512L - (size % 512L)) % 512L
+      if (padding > 0L) skipExactBytes(tarIn, padding)
+    }
+
+    private fun skipExactBytes(input: InputStream, count: Long) {
+      var remaining = count
+      while (remaining > 0L) {
+        val skipped = input.skip(remaining)
+        if (skipped <= 0L) {
+          if (input.read() < 0) break
+          remaining--
+        } else {
+          remaining -= skipped
+        }
+      }
+    }
   }
 
   private fun resolveRootFilesDir(): File {
@@ -121,38 +355,46 @@ class LilyPondCompilerService(
     return File(getScoresRootDirectory(), scoreSlug).apply { mkdirs() }
   }
 
-  fun ensureRuntimeExtracted(): File {
+  fun ensureRuntimeExtracted(): File = synchronized(runtimeLock) {
     val runtimeDir = File(resolveRootFilesDir(), "lilypond-runtime")
     val stampFile = File(runtimeDir, ".runtime-version")
-    if (stampFile.isFile && stampFile.readText().trim() == RUNTIME_VERSION) {
+    val ctx = context
+    val expectedGnuMarker = File(runtimeDir, "lib/lilypond/$LILYPOND_VERSION/ccache/lily/lily.go")
+    if (
+      stampFile.isFile &&
+      stampFile.readText().trim() == RUNTIME_VERSION &&
+      (ctx == null || expectedGnuMarker.isFile)
+    ) {
       return runtimeDir
+    }
+
+    if (runtimeDir.exists()) {
+      runtimeDir.deleteRecursively()
     }
     runtimeDir.mkdirs()
 
-    val ctx = context
     if (ctx != null) {
-      runCatching {
-        ctx.assets.open(RUNTIME_ASSET_NAME).use { assetStream ->
-          GZIPInputStream(BufferedInputStream(assetStream)).use { gzipIn ->
-            extractTarStream(gzipIn, runtimeDir)
-          }
+      ctx.assets.open(RUNTIME_ASSET_NAME).use { assetStream ->
+        GZIPInputStream(BufferedInputStream(assetStream, 65_536)).use { gzipIn ->
+          extractTarStream(gzipIn, runtimeDir)
         }
+      }
+    } else {
+      // Minimal fallback layout for host JVM unit tests without an Android AssetManager
+      File(runtimeDir, "scm").mkdirs()
+      File(runtimeDir, "ly").mkdirs()
+      File(runtimeDir, "fonts/otf").mkdirs()
+      val fontsConf = File(runtimeDir, "fonts/fonts.conf")
+      if (!fontsConf.exists()) {
+        fontsConf.writeText(
+          """
+          <?xml version="1.0"?>
+          <fontconfig><dir>${File(runtimeDir, "fonts/otf").absolutePath}</dir></fontconfig>
+          """.trimIndent(),
+        )
       }
     }
 
-    // Ensure minimal directories exist even in unit test environments without Android AssetManager
-    File(runtimeDir, "scm").mkdirs()
-    File(runtimeDir, "ly").mkdirs()
-    File(runtimeDir, "fonts/otf").mkdirs()
-    val fontsConf = File(runtimeDir, "fonts/fonts.conf")
-    if (!fontsConf.exists()) {
-      fontsConf.writeText(
-        """
-        <?xml version="1.0"?>
-        <fontconfig><dir>${File(runtimeDir, "fonts/otf").absolutePath}</dir></fontconfig>
-        """.trimIndent(),
-      )
-    }
     stampFile.writeText(RUNTIME_VERSION)
     return runtimeDir
   }
@@ -223,10 +465,37 @@ class LilyPondCompilerService(
       .redirectErrorStream(true)
       .redirectOutput(ProcessBuilder.Redirect.to(logFile))
 
+    val rootFilesDir = resolveRootFilesDir()
+    val homeDir = File(rootFilesDir, "lilypond-home").apply { mkdirs() }
+    val cacheDir = File(rootFilesDir, "lilypond-cache").apply { mkdirs() }
+
     val env = pb.environment()
-    env["LILYPOND_DATADIR"] = runtimeDir.absolutePath
-    env["GUILE_LOAD_PATH"] = File(runtimeDir, "scm").absolutePath
-    env["FONTCONFIG_FILE"] = File(runtimeDir, "fonts/fonts.conf").absolutePath
+    env["HOME"] = homeDir.absolutePath
+    env["XDG_CACHE_HOME"] = cacheDir.absolutePath
+    env["TMPDIR"] = cacheDir.absolutePath
+    env["LANG"] = "C.UTF-8"
+    env["LC_ALL"] = "C.UTF-8"
+
+    val lilyShareDir = File(runtimeDir, "share/lilypond/$LILYPOND_VERSION")
+    if (lilyShareDir.isDirectory) {
+      val lilyLibDir = File(runtimeDir, "lib/lilypond/$LILYPOND_VERSION")
+      val lilyCcacheDir = File(lilyLibDir, "ccache")
+      val guileShareDir = File(runtimeDir, "share/guile/$GUILE_EFFECTIVE_VERSION")
+      val guileCcacheDir = File(runtimeDir, "lib/guile/$GUILE_EFFECTIVE_VERSION/ccache")
+      env["LILYPOND_DATADIR"] = lilyShareDir.absolutePath
+      env["LILYPOND_LIBDIR"] = lilyLibDir.absolutePath
+      env["GUILE_LOAD_PATH"] = guileShareDir.absolutePath
+      env["GUILE_LOAD_COMPILED_PATH"] =
+        "${lilyCcacheDir.absolutePath}${File.pathSeparator}${guileCcacheDir.absolutePath}"
+      env["GUILE_AUTO_COMPILE"] = "0"
+      env["FONTCONFIG_FILE"] = File(runtimeDir, "etc/fonts/fonts.conf").absolutePath
+      env["FONTCONFIG_PATH"] = File(runtimeDir, "etc/fonts").absolutePath
+    } else {
+      // Host JVM unit-test fallback layout
+      env["LILYPOND_DATADIR"] = runtimeDir.absolutePath
+      env["GUILE_LOAD_PATH"] = File(runtimeDir, "scm").absolutePath
+      env["FONTCONFIG_FILE"] = File(runtimeDir, "fonts/fonts.conf").absolutePath
+    }
     binaryFile.parentFile?.absolutePath?.let { env["LD_LIBRARY_PATH"] = it }
 
     val process = pb.start()
@@ -262,10 +531,18 @@ class LilyPondCompilerService(
     val elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNs).coerceAtLeast(1L)
 
     val diagnostics = parseCompilerDiagnostics(outputText)
-    val pdfFile = File(scoreDir, "$scoreSlug.pdf").takeIf { it.isFile && it.length() > 0L }
-    val midiFile = File(scoreDir, "$scoreSlug.midi").takeIf { it.isFile && it.length() > 0L }
+    val pdfFile = if (exitCode == 0) {
+      File(scoreDir, "$scoreSlug.pdf").takeIf { it.isFile && it.length() > 0L }
+    } else {
+      null
+    }
+    val midiFile = if (exitCode == 0) {
+      File(scoreDir, "$scoreSlug.midi").takeIf { it.isFile && it.length() > 0L }
+    } else {
+      null
+    }
     val notesTsvFile = File(scoreDir, "$scoreSlug.notes.tsv")
-    val pointAndClickNotes = if (enablePointAndClick) {
+    val pointAndClickNotes = if (exitCode == 0 && enablePointAndClick) {
       parsePointAndClickNotes(notesTsvFile)
     } else {
       emptyList()
@@ -283,60 +560,5 @@ class LilyPondCompilerService(
       pointAndClickNotes = pointAndClickNotes,
       rawStderr = outputText,
     )
-  }
-
-  private fun extractTarStream(tarIn: java.io.InputStream, destDir: File) {
-    val header = ByteArray(512)
-    while (true) {
-      var bytesRead = 0
-      while (bytesRead < 512) {
-        val r = tarIn.read(header, bytesRead, 512 - bytesRead)
-        if (r < 0) return
-        bytesRead += r
-      }
-      if (header.all { it == 0.toByte() }) return
-
-      val name = String(header, 0, 100, Charsets.UTF_8).trim('\u0000', ' ')
-      if (name.isEmpty()) return
-
-      val sizeOctal = String(header, 124, 12, Charsets.UTF_8).trim('\u0000', ' ')
-      val size = sizeOctal.toLongOrNull(8) ?: 0L
-      val typeFlag = header[156].toInt().toChar()
-
-      val outFile = File(destDir, name)
-      if (!outFile.canonicalPath.startsWith(destDir.canonicalPath)) {
-        throw SecurityException("Tar entry outside target directory: $name")
-      }
-
-      if (typeFlag == '5' || name.endsWith("/")) {
-        outFile.mkdirs()
-      } else if (typeFlag == '0' || typeFlag == '\u0000') {
-        outFile.parentFile?.mkdirs()
-        FileOutputStream(outFile).use { fos ->
-          var remaining = size
-          val buf = ByteArray(4096)
-          while (remaining > 0) {
-            val toRead = minOf(remaining, buf.size.toLong()).toInt()
-            val n = tarIn.read(buf, 0, toRead)
-            if (n <= 0) break
-            fos.write(buf, 0, n)
-            remaining -= n
-          }
-        }
-        val padding = ((512 - (size % 512)) % 512).toInt()
-        if (padding > 0) {
-          var skipRem = padding
-          while (skipRem > 0) {
-            val skipped = tarIn.skip(skipRem.toLong()).toInt()
-            if (skipped <= 0) {
-              if (tarIn.read() < 0) break
-              skipRem--
-            } else {
-              skipRem -= skipped
-            }
-          }
-        }
-      }
-    }
   }
 }
