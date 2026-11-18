@@ -103,9 +103,30 @@ Reordered so `glib`/`gobject` builds *before* `harfbuzz` and `cairo`, enabling `
 ### Task 4: LilyPond itself
 - [x] Configure/make LilyPond with docs, Python tooling and Ghostscript disabled; install to a staging dir; strip (`llvm-strip --strip-unneeded`).
 - [x] Package runtime data (`scm/`, `ly/`, `ps/` if needed, Emmentaler + a text font) into `lilypond-runtime.tar.gz`; check size against the budget (< 50 MB compressed download, < 120 MB installed).
-- [ ] Run `workflow_dispatch` (`stage=lilypond`, `abi=arm64-v8a`), download `lilypond-android-arm64-v8a-lilypond`, and run `verify-lilypond-on-device.sh --device emulator-5554`.
+- [x] Run `workflow_dispatch` (`stage=lilypond`, `abi=arm64-v8a`), download `lilypond-android-arm64-v8a-lilypond`, and run `verify-lilypond-on-device.sh --device emulator-5554`.
 - **Done when:** `lilypond -dbackend=cairo` compiles each of the 6 starter templates to a PDF + MIDI on the tablet in < 3 s (the design plan's benchmark).
-- **Implementation notes (`40-lilypond.sh` & `verify-lilypond-on-device.sh`, 2026-11-17):**
+- **Verified results (CI Run #27 `44352734013` on `a5589d3`, 2026-11-18):**
+  - **Measured artifact & size metrics (`lilypond-build-info.txt`, `arm64-v8a`):**
+    - Stripped 16 KB page-aligned `liblilypond.so`: **`11,501,744` B (`10.97 MiB`)** (only Bionic `libc.so`, `libm.so`, `libdl.so` in `DT_NEEDED`).
+    - Compressed `lilypond-runtime.tar.gz`: **`15,203,627` B (`14.50 MiB`)** (budget: `< 50 MiB`).
+    - Uncompressed runtime (`etc/` + `share/` + `lib/`): **`71,486,072` B (`68.17 MiB`)**.
+    - Total installed (`liblilypond.so` + runtime): **`82,987,816` B (`79.14 MiB`)** (budget: `< 120 MiB`).
+    - Bundled contents: `33` `.otf` fonts (`9` Emmentaler + `24` URW Base35 / TeX Gyre), `87` LilyPond `.scm` + `72` LilyPond `.go`, `359` Guile `.scm` + `343` Guile `.go`.
+  - **Key cross-build & Cairo fixes resolved during Task 4:**
+    - Installed `libfl-dev` on Ubuntu 24.04 for `/usr/include/FlexLexer.h` (staged in isolation via `--with-flexlexer-dir`).
+    - Weakened duplicate `locale_charset` in `libiconv.a` and `libcharset.a` (`llvm-objcopy --weaken-symbol=locale_charset`) so `ld.lld` deterministically selects Guile's `STB_GLOBAL` `locale_charset` + `environ_locale_charset`.
+    - Upgraded Cairo from `1.18.2` to **`1.18.4`** (`22-cairo.sh`, upstream MR `!595` / Cairo `#870`: *"cff: Don't fail if no local subs"*), fixing `CAIRO_STATUS_NO_MEMORY` when subsetting `emmentaler-brace.otf` (the sole bundled CFF font with `LocalSubrs` omitted) in `PianoStaff` scores.
+  - **On-device benchmarks on `emulator-5554` (`Pixel Tablet`, `arm64-v8a`, API 35 — all `< 3,000 ms`):**
+    - `liblilypond.so --version` -> `GNU LilyPond 2.24.4 (running Guile 3.0)` (`PASS`).
+    - Cold FontConfig cache warm-up (`$LILYPOND_DATADIR/fontconfig`): **`315 ms`** (`EXIT=0`).
+    - `blank.ly`: **`289 ms`** (`16,310` B PDF, `224` B MIDI, `12` `textedit://` links) — `PASS`.
+    - `solo-instrument.ly` (with beamed `fis8[ e]`): **`316 ms`** (`34,736` B PDF, `321` B MIDI, `27` `textedit://` links) — `PASS`.
+    - `solo-plus-piano.ly` (`PianoStaff` + `Emmentaler-Brace`): **`354 ms`** (`29,536` B PDF, `546` B MIDI, `49` `textedit://` links) — `PASS`.
+    - `piano-grand-staff.ly` (`PianoStaff` + `Emmentaler-Brace`): **`310 ms`** (`40,761` B PDF, `479` B MIDI, `42` `textedit://` links) — `PASS`.
+    - `satb-choir.ly`: **`335 ms`** (`33,239` B PDF, `490` B MIDI, `38` `textedit://` links) — `PASS`.
+    - `string-quintet.ly`: **`336 ms`** (`26,565` B PDF, `631` B MIDI, `52` `textedit://` links) — `PASS`.
+    - `-dno-point-and-click` export (`solo-export.pdf`): `32,790` B PDF, `321` B MIDI, **`0` `textedit://` links** — `PASS`.
+- **Implementation notes (`40-lilypond.sh` & `verify-lilypond-on-device.sh`):**
   - **Two-phase host + target build (mirroring upstream `release/binaries/lib/lilypond.py`):**
     1. **Phase 1 (CI-cached in `$HOST_PREFIX/lilypond-2.24.4`):** Builds native `x86_64` LilyPond 2.24.4 linked against our cached host Guile 3.0.11, running `make all`, `make bytecode` (`GUILE_AUTO_COMPILE=1 $(LILYPOND_BINARY) compile.ly`), and `make install install-bytecode`. Generates all platform-independent Emmentaler OTF music fonts (`mf/out/emmentaler-*.otf`) and Guile 3.0.11 `ccache/lily/*.go` bytecode (64-bit little-endian `.go` files are identical for `x86_64` and `arm64-v8a`).
     2. **Phase 2 (Android NDK cross-build):** Stages host `FlexLexer.h` alone (`--with-flexlexer-dir`), configures with `--enable-cairo-backend --disable-documentation --disable-debugging --without-extractpdfmark GUILE_FLAVOR=guile-3.0` and `-static-libstdc++ -fPIE -pie` (avoiding `--enable-static-gxx`, which hardcodes GCC's `libstdc++.a`), and builds `flower` + `lily/out/lilypond` (`AR=$AR RANLIB=$RANLIB`).
