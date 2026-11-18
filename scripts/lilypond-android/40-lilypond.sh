@@ -151,9 +151,10 @@ else
   TARGET_SRC="$WORK_DIR/target-src"
   TARGET_BUILD="$WORK_DIR/target-build"
   FLEXLEXER_DIR="$WORK_DIR/flexlexer"
+  LINK_LIBS_DIR="$WORK_DIR/link-libs"
   extract_source "$SRC_CACHE/$ARCHIVE" "$TARGET_SRC"
-  rm -rf "$TARGET_BUILD" "$FLEXLEXER_DIR"
-  mkdir -p "$TARGET_BUILD" "$FLEXLEXER_DIR"
+  rm -rf "$TARGET_BUILD" "$FLEXLEXER_DIR" "$LINK_LIBS_DIR"
+  mkdir -p "$TARGET_BUILD" "$FLEXLEXER_DIR" "$LINK_LIBS_DIR"
 
   # Mirror upstream release/binaries/lib/lilypond.py: stage FlexLexer.h alone so target NDK Clang++
   # gets Flex's C++ header without adding host /usr/include to target include paths.
@@ -163,13 +164,22 @@ else
   fi
   cp /usr/include/FlexLexer.h "$FLEXLEXER_DIR/FlexLexer.h"
 
+  # Both GNU libiconv.a (localcharset.o) and libguile-3.0.a (libgnu_la-localcharset.o) define
+  # `locale_charset`, while Guile also requires `environ_locale_charset` from its own localcharset.o
+  # (see upstream release/binaries/lib/dependencies.py). Stage a copy of libiconv.a without
+  # localcharset.o first in -L search order AND place -lguile-3.0 in EXTRA_LIBS ahead of @GLIB_LIBS@
+  # so Guile's implementation is the sole provider of `locale_charset`.
+  cp "$SYSROOT/lib/libiconv.a" "$LINK_LIBS_DIR/libiconv.a"
+  "$AR" d "$LINK_LIBS_DIR/libiconv.a" localcharset.o || true
+  "$RANLIB" "$LINK_LIBS_DIR/libiconv.a"
+
   pushd "$TARGET_BUILD" >/dev/null
   # Note: Do NOT pass --enable-static-gxx (which looks for GCC's libstdc++.a / -static-libgcc);
   # Android NDK Clang++ links LLVM's libc++_static.a + libc++abi.a cleanly via `-static-libstdc++`.
   TARGET_LILY_CFLAGS="$COMMON_CFLAGS -fPIE"
-  TARGET_LILY_CXXFLAGS="$COMMON_CXXFLAGS -fPIE"
-  TARGET_LILY_LDFLAGS="$COMMON_LDFLAGS $CXX_STATIC_LIBSTDCPP -pie"
-  TARGET_LILY_LIBS="-lintl -liconv -lcharset -lz -lm -ldl"
+  TARGET_LILY_CXXFLAGS="$COMMON_CXXFLAGS -fPIE -Wno-conversion -Wno-sign-conversion -Wno-float-conversion -Wno-unknown-warning-option"
+  TARGET_LILY_LDFLAGS="-L$LINK_LIBS_DIR $COMMON_LDFLAGS $CXX_STATIC_LIBSTDCPP -pie -Wl,--undefined=environ_locale_charset"
+  TARGET_LILY_LIBS="-lintl -lz -lm -ldl"
 
   if ! env -u ABI "$TARGET_SRC/configure" \
       --host="$TARGET_TRIPLE" \
@@ -193,7 +203,8 @@ else
   # Platform-independent fonts (`mf`), Scheme files (`scm`), and `.go` bytecode come from Phase 1.
   # Explicitly pass AR and RANLIB because `flower/GNUmakefile` assigns `AR=ar`.
   run_make_with_serial_retry "target flower" make -C flower AR="$AR" RANLIB="$RANLIB"
-  run_make_with_serial_retry "target lilypond" make -C lily AR="$AR" RANLIB="$RANLIB" out/lilypond
+  run_make_with_serial_retry "target lilypond" \
+    make -C lily AR="$AR" RANLIB="$RANLIB" EXTRA_LIBS="-lguile-${GUILE_EFFECTIVE}" out/lilypond
 
   install -d "$SYSROOT/bin"
   install -m 0755 "$TARGET_BUILD/lily/out/lilypond" "$SYSROOT/bin/lilypond"
