@@ -158,7 +158,7 @@ else
   # Mirror upstream release/binaries/lib/lilypond.py: stage FlexLexer.h alone so target NDK Clang++
   # gets Flex's C++ header without adding host /usr/include to target include paths.
   if [[ ! -f /usr/include/FlexLexer.h ]]; then
-    echo "Error: /usr/include/FlexLexer.h missing on build host (install flex)" >&2
+    echo "Error: /usr/include/FlexLexer.h missing on build host (install libfl-dev)" >&2
     exit 1
   fi
   cp /usr/include/FlexLexer.h "$FLEXLEXER_DIR/FlexLexer.h"
