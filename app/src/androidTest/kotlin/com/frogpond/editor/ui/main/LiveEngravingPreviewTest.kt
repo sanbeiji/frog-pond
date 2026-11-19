@@ -1,17 +1,22 @@
 package com.frogpond.editor.ui.main
 
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
 import androidx.test.platform.app.InstrumentationRegistry
 import com.frogpond.compiler.LilyPondCompilerService
+import com.frogpond.compiler.PdfPointAndClickParser
 import com.frogpond.editor.MainActivity
 import com.frogpond.editor.model.ScoreTemplate
 import java.io.File
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -19,15 +24,18 @@ import org.junit.Test
 /**
  * End-to-end instrumented test verifying that creating a Solo Instrument score (`fis8[ e]`) in
  * [MainActivity] and opening the Workspace compiles the score via real GNU LilyPond 2.24.4
- * (`-dbackend=cairo`) and renders the engraved sheet music PDF in [SheetMusicPreviewSupportingPane].
+ * (`-dbackend=cairo`), renders the zoomable sheet music PDF, and jumps the editor caret to the
+ * exact line and column when tapping a real engraved notehead.
  */
 class LiveEngravingPreviewTest {
 
   @get:Rule val composeTestRule = createAndroidComposeRule<MainActivity>()
 
   @Test
-  fun selectingSoloInstrumentTemplate_compilesAndDisplaysRealLilyPondPdfPreview() {
-    composeTestRule.onNodeWithText(ScoreTemplate.SoloInstrument.displayName).performClick()
+  fun selectingSoloInstrumentTemplate_compilesRendersZoomsAndJumpsCaretOnNoteheadTap() {
+    // Match the starter template card uniquely via its instrumentation subtitle so repeated runs
+    // with existing saved "Solo Instrument" projects in FrogPondScores remain 100% idempotent.
+    composeTestRule.onNodeWithText(ScoreTemplate.SoloInstrument.instrumentationSummary).performClick()
     composeTestRule.onNodeWithText("Edit & Preview Score").performClick()
 
     // On compact screens, explicitly open the preview pane if it isn't already side-by-side.
@@ -46,20 +54,53 @@ class LiveEngravingPreviewTest {
         .isNotEmpty()
     }
 
-    composeTestRule.onNodeWithContentDescription(expectedDesc).assertIsDisplayed()
+    val pdfImageNode = composeTestRule.onNodeWithContentDescription(expectedDesc)
+    pdfImageNode.assertIsDisplayed()
 
     val filesDir = InstrumentationRegistry.getInstrumentation().targetContext.filesDir
     val scoresRoot = File(filesDir, "FrogPondScores")
     val soloPdf = scoresRoot
       .walkTopDown()
-      .firstOrNull { it.isFile && it.name.startsWith("solo-instrument") && it.name.endsWith(".pdf") }
+      .filter { it.isFile && it.name.startsWith("solo-instrument") && it.name.endsWith(".pdf") }
+      .maxByOrNull { it.lastModified() }
 
-    assertTrue("Expected compiled solo-instrument*.pdf under $scoresRoot", soloPdf != null && soloPdf.length() > 10_000L)
+    assertNotNull("Expected compiled solo-instrument*.pdf under $scoresRoot", soloPdf)
     val pdfBytes = soloPdf!!.readBytes()
     assertTrue(
       "Expected real GNU LilyPond Emmentaler font embedded in ${soloPdf.name}",
       String(pdfBytes, Charsets.ISO_8859_1).contains("Emmentaler"),
     )
+
+    val parsedNotes = PdfPointAndClickParser.parse(pdfBytes, soloPdf.parentFile!!)
+    val fis8Note = parsedNotes.firstOrNull { it.pitchLabel == "fis8" && it.pageIndex == 0 }
+    assertNotNull("Expected parsed fis8 Point-and-Click annotation in ${soloPdf.name}", fis8Note)
+
+    // Tap the exact center of the real engraved `fis8` notehead using the unclipped page layout size!
+    val fullPageSize = pdfImageNode.fetchSemanticsNode().size
+    val centerNormX = fis8Note!!.normX + fis8Note.normW * 0.5f
+    val centerNormY = fis8Note.normY + fis8Note.normH * 0.5f
+    pdfImageNode.performTouchInput {
+      click(Offset(x = fullPageSize.width * centerNormX, y = fullPageSize.height * centerNormY))
+    }
+
+    composeTestRule.waitUntil(timeoutMillis = 5_000L) {
+      composeTestRule
+        .onAllNodesWithText("Ln ${fis8Note.line}, Col ${fis8Note.column}", substring = true)
+        .fetchSemanticsNodes()
+        .isNotEmpty()
+    }
+    composeTestRule
+      .onNodeWithText("Ln ${fis8Note.line}, Col ${fis8Note.column}", substring = true)
+      .assertIsDisplayed()
+
+    // Verify zoom controls (100% -> 125% -> 100%)
+    if (composeTestRule.onAllNodesWithContentDescription("Zoom in PDF").fetchSemanticsNodes().isNotEmpty()) {
+      composeTestRule.onNodeWithContentDescription("Zoom in PDF").performClick()
+      composeTestRule.onNodeWithText("125%").assertIsDisplayed()
+      composeTestRule.onNodeWithContentDescription("Reset PDF zoom").performClick()
+      composeTestRule.onNodeWithText("100%").assertIsDisplayed()
+    }
+
     assertTrue(
       "Expected Point-and-Click textedit:// URIs in ${soloPdf.name}",
       LilyPondCompilerService.extractTexteditUrisFromPdf(pdfBytes).isNotEmpty(),

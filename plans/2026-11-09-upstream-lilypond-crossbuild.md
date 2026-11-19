@@ -148,10 +148,16 @@ Reordered so `glib`/`gobject` builds *before* `harfbuzz` and `cairo`, enabling `
     - **Live app UI verification:** Installed `app-debug.apk` on `emulator-5554`, opened `Solo Instrument (solo-instrument.ly)` in the split-screen Workspace, and verified live `PdfRenderer` display of real GNU LilyPond 2.24.4 engraving (beams on `fis8[ e]`, `Allegretto`, `mf`, 12s MIDI loaded in `MediaPlayer`).
   - **Milestone 2 follow-up (`ABI=x86_64`):** Run `.github/workflows/lilypond-android.yml` (`stage=lilypond`, `abi=x86_64`) in CI whenever ready to populate `lilypond-compiler/src/main/jniLibs/x86_64/liblilypond.so` alongside `arm64-v8a`.
 
-### Task 6: Point-and-Click on real output (touches Phase 4)
-- Real LilyPond embeds `textedit://file:line:char:col` links in the PDF; the stand-in wrote a `.notes.tsv` side file instead. The app currently hit-tests with that TSV.
-- Android's platform `PdfRenderer` only exposes link rectangles from API 35, while `minSdk = 30`. Options: Jetpack `androidx.pdf` (`PdfRendererPreV`) or parse link annotations from the PDF ourselves.
+### Task 6: Point-and-Click on real output + Phase 4 Preview & Clean Export
+- [x] Parse real `textedit://file:line:char:col` `/Link` annotations and `/QuadPoints` / `/Rect` bounding rectangles from Cairo PDF 1.4–1.7 files (including `FlateDecode`-compressed `/Type /ObjStm` object streams and multi-page `/Pages` trees) across all Android 11+ (`minSdk = 30`) devices (`PdfPointAndClickParser.kt`).
+- [x] Upgrade `SheetMusicPreviewSupportingPane` to a multi-page, pinch- and button-zoomable (`100%`–`300%`) `PdfRenderer` viewer backed by a 48 MiB bounded `LruCache` (`PdfScorePreview.kt`) and notehead-over-slur area-aware hit-testing (`PdfHitTester`, `< 1 ms` per tap).
+- [x] Wire isolated `-dno-point-and-click` clean export (`compileCleanExport` in `exports/<slug>/`, leaving the open preview's Point-and-Click PDF intact) with Android Storage Access Framework (`CreateDocument` for `.pdf` and `.midi`) and `FileProvider` Share Sheet (`Intent.ACTION_SEND`).
 - **Done when:** tapping a notehead in the real PDF moves the editor caret to the right file/line/column.
+- **Verified results (2026-11-18):**
+  - **0-based `charIndex` -> 1-based `column` accuracy:** Confirmed in upstream `lily/source-file.cc` & `lily/cairo.cc` (`Input::get_counts`) that `textedit://file:line:char:col` writes 1-based `line` and 0-based `char`; `PdfPointAndClickParser` converts `column = charIndex + 1`, percent-decodes paths, relativizes `parts/*.ly` against `scoreDir` (`canonicalFile`), filters out LilyPond stdlib `init.ly` links, and resolves the musical token (`fis8`, `\tempo`, `<d f a>`, etc.) + measure number.
+  - **Test suites (100% green):**
+    - `./gradlew testDebugUnitTest`: **52/52 JVM unit tests passing** (`PdfPointAndClickParserTest`, `PdfHitTesterTest`, `LilyPondCompilerServiceTest`, `LilyPondSyntaxTest`, `MainScreenViewModelTest`).
+    - `./gradlew connectedDebugAndroidTest` on `emulator-5554` (`Pixel Tablet`): **9/9 instrumented tests passing** (`6` in `LilyPondCompilerInstrumentedTest` including 2-page `\pageBreak` + `compileCleanExport`, and `3` in `:app` including `LiveEngravingPreviewTest` tapping the real engraved `fis8` notehead and verifying caret jump to `Ln 14, Col 18` + `100% -> 125% -> 100%` zoom).
 
 ---
 

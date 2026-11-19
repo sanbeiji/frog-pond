@@ -116,6 +116,16 @@ class LilyPondCompilerInstrumentedTest {
         "Expected Point-and-Click textedit:// URIs for '$slug', found none",
         uris.any { it.contains("$mainFile:") },
       )
+      assertTrue(
+        "Expected parsed NativeNoteAnnotation boxes from real Cairo PDF for '$slug'",
+        result.pointAndClickNotes.isNotEmpty(),
+      )
+      if (slug == "solo-instrument") {
+        assertTrue(
+          "Expected parsed fis8 notehead annotation in solo-instrument, got ${result.pointAndClickNotes.map { it.pitchLabel }}",
+          result.pointAndClickNotes.any { it.pitchLabel == "fis8" && it.fileName == "solo-instrument.ly" },
+        )
+      }
 
       // Render page 0 via Android's PdfRenderer and confirm dark engraved notation pixels exist.
       assertPdfRendersWithNotationInk(pdfFile)
@@ -205,6 +215,49 @@ class LilyPondCompilerInstrumentedTest {
     assertTrue(
       "Expected Point-and-Click URIs pointing into violin.ly, got: ${uris.take(5)}",
       uris.any { it.contains("violin.ly:") },
+    )
+    assertTrue(
+      "Expected parsed Point-and-Click annotations with relative fileName == 'parts/violin.ly'",
+      result.pointAndClickNotes.any { it.fileName == "parts/violin.ly" && it.pitchLabel == "fis8" },
+    )
+  }
+
+  @Test
+  fun compileMultiPageScoreAndCleanExport_resolvesPerPageBoxesAndPreservesInteractivePdf() = runTest {
+    val twoPageSource = """
+      \version "2.24.0"
+      \score {
+        \new Staff \relative c'' {
+          c4 d e f | g1 \pageBreak
+          a4 b c d | e1 \bar "|."
+        }
+        \layout { }
+      }
+    """.trimIndent()
+
+    val interactive = service.compileScore(
+      scoreSlug = "two-page-etude",
+      mainFileName = "two-page-etude.ly",
+      lilyPondSource = twoPageSource,
+      enablePointAndClick = true,
+    )
+    assertTrue("Two-page compile failed: ${interactive.rawStderr}", interactive.success)
+    assertTrue("Expected page 0 annotations", interactive.pointAndClickNotes.any { it.pageIndex == 0 })
+    assertTrue("Expected page 1 annotations", interactive.pointAndClickNotes.any { it.pageIndex == 1 })
+
+    val cleanExport = service.compileCleanExport(
+      scoreSlug = "two-page-etude",
+      mainFileName = "two-page-etude.ly",
+      lilyPondSource = twoPageSource,
+    )
+    assertTrue("Clean export failed: ${cleanExport.rawStderr}", cleanExport.success)
+    assertTrue(
+      "Clean export PDF must have zero textedit:// URIs",
+      LilyPondCompilerService.extractTexteditUrisFromPdf(cleanExport.pdfFile!!.readBytes()).isEmpty(),
+    )
+    assertTrue(
+      "Interactive workspace PDF must still retain its textedit:// URIs after clean export",
+      LilyPondCompilerService.extractTexteditUrisFromPdf(interactive.pdfFile!!.readBytes()).isNotEmpty(),
     )
   }
 

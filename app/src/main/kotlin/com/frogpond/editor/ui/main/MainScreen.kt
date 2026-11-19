@@ -1,11 +1,7 @@
 package com.frogpond.editor.ui.main
 
-import android.graphics.Bitmap
-import android.graphics.pdf.PdfRenderer
 import android.media.MediaPlayer
-import android.os.ParcelFileDescriptor
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -22,7 +18,6 @@ import androidx.compose.foundation.layout.Grid
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -41,7 +36,8 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CenterAlignedTopAppBar
-import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
@@ -78,14 +74,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.mediaQuery
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
@@ -103,12 +95,11 @@ import com.frogpond.editor.data.DefaultDataRepository
 import com.frogpond.editor.model.ScoreNoteBox
 import com.frogpond.editor.model.ScoreProject
 import com.frogpond.editor.model.ScoreTemplate
+import com.frogpond.editor.preview.ZoomControlStrip
+import com.frogpond.editor.preview.ZoomableMultiPagePdfPreview
 import com.frogpond.editor.ui.theme.FrogPondTheme
 import java.io.File
-import kotlin.math.hypot
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.withContext
 
 @Preview(name = "Phone", device = Devices.PHONE, showBackground = true)
 @Preview(name = "Foldable", device = Devices.FOLDABLE, showBackground = true)
@@ -466,41 +457,20 @@ fun SheetMusicPreviewSupportingPane(
   selectedColumn: Int,
   onPointAndClickNote: (ScoreNoteBox) -> Unit,
   onOpenAiAssistant: () -> Unit,
+  activeFileName: String = score.mainFileName,
+  onExportCleanPdf: () -> Unit = {},
+  onExportMidi: () -> Unit = {},
+  onShareCleanPdf: () -> Unit = {},
   modifier: Modifier = Modifier,
 ) {
   var isMidiPlaying by rememberSaveable(score.id) { mutableStateOf(false) }
   val sliderState = rememberSliderState(value = 0f)
   var midiDurationMs by rememberSaveable(score.id) { mutableIntStateOf(16000) }
   var midiPositionMs by rememberSaveable(score.id) { mutableIntStateOf(0) }
-  var renderedPdfBitmap by remember(score.id) { mutableStateOf<ImageBitmap?>(null) }
-  val pageScrollState = rememberScrollState()
-
-  // Render the compiled Cairo PDF page via Android's native PdfRenderer
-  LaunchedEffect(score.compiledPdfPath, score.lastCompiledEpochMs) {
-    val pdfPath = score.compiledPdfPath ?: return@LaunchedEffect
-    val bitmap = withContext(Dispatchers.IO) {
-      runCatching {
-        val file = File(pdfPath)
-        if (!file.isFile || file.length() == 0L) return@runCatching null
-        ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY).use { pfd ->
-          PdfRenderer(pfd).use { renderer ->
-            if (renderer.pageCount <= 0) return@use null
-            renderer.openPage(0).use { page ->
-              val renderW = (page.width * 2).coerceAtLeast(1190)
-              val renderH = (page.height * 2).coerceAtLeast(1684)
-              val bmp = Bitmap.createBitmap(renderW, renderH, Bitmap.Config.ARGB_8888)
-              bmp.eraseColor(android.graphics.Color.WHITE)
-              page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
-              bmp.asImageBitmap()
-            }
-          }
-        }
-      }.getOrNull()
-    }
-    if (bitmap != null) {
-      renderedPdfBitmap = bitmap
-    }
-  }
+  var zoom by rememberSaveable(score.id) { mutableFloatStateOf(1.0f) }
+  var currentPage by rememberSaveable(score.id) { mutableIntStateOf(1) }
+  var totalPages by rememberSaveable(score.id) { mutableIntStateOf(0) }
+  var exportMenuExpanded by remember { mutableStateOf(false) }
 
   // Real Android MediaPlayer instance for in-app MIDI synthesis playback
   val mediaPlayer = remember(score.id) { MediaPlayer() }
@@ -561,99 +531,103 @@ fun SheetMusicPreviewSupportingPane(
           .padding(10.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp),
       ) {
-        Row(
+        FlexBox(
+          config = {
+            wrap(FlexWrap.Wrap)
+            alignItems(FlexAlignItems.Center)
+            gap(6.dp)
+          },
           modifier = Modifier.fillMaxWidth(),
-          horizontalArrangement = Arrangement.SpaceBetween,
-          verticalAlignment = Alignment.CenterVertically,
         ) {
-          Text(
-            text = "Sheet Music (${score.slug}.pdf)",
-            style = MaterialTheme.typography.titleSmall,
-            fontWeight = FontWeight.Bold,
+          Column(modifier = Modifier.flex { grow(1f) }) {
+            Text(
+              text = "Sheet Music (${score.slug}.pdf)",
+              style = MaterialTheme.typography.titleSmall,
+              fontWeight = FontWeight.Bold,
+            )
+            Text(
+              text = if (score.lastCompiledEpochMs == 0L) {
+                "Not compiled yet — press ▶ Preview"
+              } else {
+                "Tap a notehead → Ln $selectedLine:$selectedColumn • compiled in ${score.lastCompileDurationMs} ms"
+              },
+              style = MaterialTheme.typography.labelSmall,
+              color = MaterialTheme.colorScheme.primary,
+            )
+          }
+
+          ZoomControlStrip(
+            currentPageOneBased = currentPage,
+            totalPages = totalPages,
+            zoom = zoom,
+            onZoomChange = { zoom = it },
           )
-          Text(
-            text = if (score.lastCompiledEpochMs == 0L) {
-              "Not compiled yet — press ▶ Preview"
-            } else {
-              "Tap a notehead → Ln $selectedLine:$selectedColumn • compiled in ${score.lastCompileDurationMs} ms"
-            },
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.primary,
-          )
+
+          Box {
+            OutlinedButton(
+              onClick = { exportMenuExpanded = true },
+              contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+              modifier = Modifier
+                .height(28.dp)
+                .pointerHoverIcon(PointerIcon.Hand),
+            ) {
+              Text("Export ▾", style = MaterialTheme.typography.labelSmall)
+            }
+
+            DropdownMenu(
+              expanded = exportMenuExpanded,
+              onDismissRequest = { exportMenuExpanded = false },
+            ) {
+              DropdownMenuItem(
+                text = { Text("Save Clean PDF (no Point-and-Click)…") },
+                onClick = {
+                  exportMenuExpanded = false
+                  onExportCleanPdf()
+                },
+              )
+              DropdownMenuItem(
+                text = { Text("Save MIDI (.midi)…") },
+                onClick = {
+                  exportMenuExpanded = false
+                  onExportMidi()
+                },
+              )
+              DropdownMenuItem(
+                text = { Text("Share Clean PDF…") },
+                onClick = {
+                  exportMenuExpanded = false
+                  onShareCleanPdf()
+                },
+              )
+            }
+          }
         }
 
-        // Engraved Sheet Music Page Viewport
-        Box(
-          modifier = Modifier
-            .fillMaxWidth()
-            .weight(1f)
-            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(6.dp))
-            .background(Color.White, RoundedCornerShape(6.dp))
-            .verticalScroll(pageScrollState),
-          contentAlignment = Alignment.TopCenter,
-        ) {
-          val pdfBitmap = renderedPdfBitmap
-          val primaryHighlightColor = MaterialTheme.colorScheme.primary
-          if (pdfBitmap != null) {
-            Box(
-              modifier = Modifier
-                .fillMaxWidth()
-                .aspectRatio(595f / 842f)
-                .pointerInput(score.interactiveNotes) {
-                  detectTapGestures { tapOffset ->
-                    val normTapX = (tapOffset.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f)
-                    val normTapY = (tapOffset.y / size.height.coerceAtLeast(1)).coerceIn(0f, 1f)
-                    val closest = score.interactiveNotes
-                      .filter { it.normW > 0f }
-                      .minByOrNull { note ->
-                        val cx = note.normX + note.normW * 0.5f
-                        val cy = note.normY + note.normH * 0.5f
-                        hypot(normTapX - cx, normTapY - cy)
-                      }
-                    if (closest != null) {
-                      onPointAndClickNote(closest)
-                    }
-                  }
-                },
-            ) {
-              Image(
-                bitmap = pdfBitmap,
-                contentDescription = "Engraved Sheet Music PDF for ${score.title}",
-                contentScale = ContentScale.FillWidth,
-                modifier = Modifier.fillMaxSize(),
-              )
-              // Draw interactive Point-and-Click highlight over the active notehead
-              Canvas(modifier = Modifier.fillMaxSize()) {
-                score.interactiveNotes.forEach { note ->
-                  if (note.line == selectedLine && note.column == selectedColumn && note.normW > 0f) {
-                    val left = note.normX * size.width
-                    val top = note.normY * size.height
-                    val w = (note.normW * size.width).coerceAtLeast(18f)
-                    val h = (note.normH * size.height).coerceAtLeast(18f)
-                    drawRoundRect(
-                      color = primaryHighlightColor.copy(alpha = 0.28f),
-                      topLeft = Offset(left - 4f, top - 4f),
-                      size = Size(w + 8f, h + 8f),
-                    )
-                    drawRoundRect(
-                      color = primaryHighlightColor,
-                      topLeft = Offset(left - 4f, top - 4f),
-                      size = Size(w + 8f, h + 8f),
-                      style = Stroke(width = 2.5f),
-                    )
-                  }
-                }
-              }
-            }
-          } else {
+        // Multi-Page Zoomable Sheet Music Viewport (LRU cached, real PDF Point-and-Click)
+        ZoomableMultiPagePdfPreview(
+          score = score,
+          activeFileName = activeFileName,
+          selectedLine = selectedLine,
+          selectedColumn = selectedColumn,
+          zoom = zoom,
+          onZoomChange = { zoom = it },
+          onVisiblePageChanged = { pg, total ->
+            currentPage = pg
+            totalPages = total
+          },
+          onPointAndClickNote = onPointAndClickNote,
+          fallbackContent = {
             EngravedScoreCanvasFallback(
               score = score,
               selectedLine = selectedLine,
               selectedColumn = selectedColumn,
               onPointAndClickNote = onPointAndClickNote,
             )
-          }
-        }
+          },
+          modifier = Modifier
+            .fillMaxWidth()
+            .weight(1f),
+        )
       }
     }
 

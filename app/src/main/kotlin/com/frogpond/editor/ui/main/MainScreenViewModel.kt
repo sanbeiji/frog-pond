@@ -2,6 +2,7 @@ package com.frogpond.editor.ui.main
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.frogpond.compiler.LilyPondCompileResult
 import com.frogpond.editor.data.DataRepository
 import com.frogpond.editor.data.DefaultDataRepository
 import com.frogpond.editor.model.ScoreProject
@@ -74,6 +75,16 @@ class MainScreenViewModel(
     viewModelScope.launch {
       val result = dataRepository.compileScore(scoreId, enablePointAndClick)
       onCompleted?.invoke(result)
+    }
+  }
+
+  fun exportCleanScore(
+    scoreId: String,
+    onResult: (LilyPondCompileResult?) -> Unit,
+  ) {
+    viewModelScope.launch {
+      val result = dataRepository.exportCleanScore(scoreId)
+      onResult(result)
     }
   }
 

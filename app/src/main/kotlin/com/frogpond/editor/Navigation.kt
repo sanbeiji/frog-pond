@@ -1,5 +1,8 @@
 package com.frogpond.editor
 
+import android.content.Intent
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -27,6 +30,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -40,6 +44,7 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.platform.LocalContext
+import androidx.core.content.FileProvider
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -70,6 +75,10 @@ import com.frogpond.editor.ui.main.ScoreOverviewDetailPane
 import com.frogpond.editor.ui.main.SettingsPane
 import com.frogpond.editor.ui.main.SheetMusicPreviewSupportingPane
 import com.frogpond.editor.ui.main.WorkspaceEditorMainPane
+import java.io.File
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * Custom Navigation 3 [Scene] that displays the Score Library list and Score Overview detail
@@ -290,11 +299,16 @@ fun MainNavigation(
     )
   },
 ) {
+  val uiContext = LocalContext.current
+  val exportScope = rememberCoroutineScope()
   val scores by viewModel.scores.collectAsStateWithLifecycle()
   val saveStatus by viewModel.saveStatus.collectAsStateWithLifecycle()
   val backStack = rememberNavBackStack(Main)
 
   var selectedScoreId by rememberSaveable { mutableStateOf(scores.firstOrNull()?.id.orEmpty()) }
+  var activeEditorFile by rememberSaveable(selectedScoreId) {
+    mutableStateOf(scores.find { it.id == selectedScoreId }?.mainFileName.orEmpty())
+  }
   var cursorLine by rememberSaveable { mutableIntStateOf(1) }
   var cursorColumn by rememberSaveable { mutableIntStateOf(1) }
   var isOnline by rememberSaveable { mutableStateOf(true) }
@@ -302,6 +316,39 @@ fun MainNavigation(
   var gitHubConnected by rememberSaveable { mutableStateOf(true) }
   var statusBanner by rememberSaveable { mutableStateOf("Native compiler ready") }
   var isNavBarVisible by rememberSaveable { mutableStateOf(true) }
+  var pendingExportSourcePath by rememberSaveable { mutableStateOf<String?>(null) }
+
+  fun copyPendingExportToUri(destUri: android.net.Uri?) {
+    val srcPath = pendingExportSourcePath
+    pendingExportSourcePath = null
+    if (destUri != null && srcPath != null) {
+      exportScope.launch {
+        val written = withContext(Dispatchers.IO) {
+          runCatching {
+            val srcFile = File(srcPath)
+            if (!srcFile.isFile) return@runCatching false
+            context.contentResolver.openOutputStream(destUri)?.use { out ->
+              srcFile.inputStream().use { input -> input.copyTo(out) }
+            } != null
+          }.getOrDefault(false)
+        }
+        statusBanner = if (written) {
+          "Exported ${File(srcPath).name} cleanly"
+        } else {
+          "Failed to write exported file"
+        }
+      }
+    }
+  }
+
+  val savePdfLauncher = rememberLauncherForActivityResult(
+    contract = ActivityResultContracts.CreateDocument("application/pdf"),
+    onResult = ::copyPendingExportToUri,
+  )
+  val saveMidiLauncher = rememberLauncherForActivityResult(
+    contract = ActivityResultContracts.CreateDocument("audio/midi"),
+    onResult = ::copyPendingExportToUri,
+  )
 
   // Pending "move the editor caret here" request (Point-and-Click taps, error list). Cleared by the editor once applied.
   var editorJump by remember { mutableStateOf<EditorJump?>(null) }
@@ -608,6 +655,7 @@ fun MainNavigation(
                   statusBanner = "GitHub sync unavailable while offline"
                 }
               },
+              onActiveFileChanged = { activeEditorFile = it },
             )
           }
 
@@ -619,13 +667,75 @@ fun MainNavigation(
               score = score,
               selectedLine = cursorLine,
               selectedColumn = cursorColumn,
+              activeFileName = activeEditorFile.ifBlank { score.mainFileName },
               onPointAndClickNote = { noteBox ->
+                if (!isWideScreen && backStack.lastOrNull() is WorkspacePreviewKey) {
+                  backStack.removeLastOrNull()
+                }
                 requestEditorJump(noteBox.fileName, noteBox.line, noteBox.column)
                 statusBanner = "Point-and-Click → ${noteBox.fileName ?: score.mainFileName}:${noteBox.line}:${noteBox.column} (${noteBox.pitchLabel})"
               },
               onOpenAiAssistant = {
                 if (backStack.none { it is WorkspaceAiAssistantKey }) {
                   backStack.add(WorkspaceAiAssistantKey(score.id))
+                }
+              },
+              onExportCleanPdf = {
+                statusBanner = "Compiling clean PDF (-dno-point-and-click) for ${score.slug}…"
+                viewModel.exportCleanScore(score.id) { exportResult ->
+                  val pdfFile = exportResult?.pdfFile
+                  if (exportResult?.success == true && pdfFile != null) {
+                    pendingExportSourcePath = pdfFile.absolutePath
+                    savePdfLauncher.launch("${score.slug}.pdf")
+                  } else {
+                    statusBanner = "Clean PDF export failed — check score diagnostics"
+                  }
+                }
+              },
+              onExportMidi = {
+                val existingMidi = score.compiledMidiPath?.let(::File)?.takeIf { it.isFile && it.length() > 0L }
+                if (existingMidi != null) {
+                  pendingExportSourcePath = existingMidi.absolutePath
+                  saveMidiLauncher.launch("${score.slug}.midi")
+                } else {
+                  viewModel.exportCleanScore(score.id) { exportResult ->
+                    val midiFile = exportResult?.midiFile
+                    if (midiFile != null && midiFile.isFile) {
+                      pendingExportSourcePath = midiFile.absolutePath
+                      saveMidiLauncher.launch("${score.slug}.midi")
+                    } else {
+                      statusBanner = "MIDI export unavailable — add a \\midi { } block to your score"
+                    }
+                  }
+                }
+              },
+              onShareCleanPdf = {
+                statusBanner = "Preparing clean PDF (-dno-point-and-click) to share…"
+                viewModel.exportCleanScore(score.id) { exportResult ->
+                  val pdfFile = exportResult?.pdfFile
+                  if (exportResult?.success == true && pdfFile != null) {
+                    runCatching {
+                      val shareUri = FileProvider.getUriForFile(
+                        context,
+                        "${context.packageName}.fileprovider",
+                        pdfFile,
+                      )
+                      val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                        type = "application/pdf"
+                        putExtra(Intent.EXTRA_STREAM, shareUri)
+                        putExtra(Intent.EXTRA_SUBJECT, score.title)
+                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                      }
+                      val chooser = Intent.createChooser(shareIntent, "Share ${score.title} PDF")
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                      uiContext.startActivity(chooser)
+                      statusBanner = "Shared clean ${score.slug}.pdf (zero Point-and-Click links)"
+                    }.onFailure {
+                      statusBanner = "Unable to open share sheet: ${it.message}"
+                    }
+                  } else {
+                    statusBanner = "Clean PDF export failed — check score diagnostics"
+                  }
                 }
               },
             )

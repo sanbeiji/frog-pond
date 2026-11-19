@@ -57,6 +57,7 @@ import com.frogpond.editor.editor.EditorJump
 import com.frogpond.editor.editor.LILYPOND_QUICK_SYMBOLS
 import com.frogpond.editor.editor.LilyPondCodeEditor
 import com.frogpond.editor.model.ScoreProject
+import java.io.File
 import java.text.DateFormat
 import java.util.Date
 
@@ -85,6 +86,7 @@ fun WorkspaceEditorMainPane(
   onCompileAndPreview: () -> Unit,
   onOpenAiAssistant: () -> Unit,
   onCommitToGitHub: () -> Unit,
+  onActiveFileChanged: (String) -> Unit = {},
   modifier: Modifier = Modifier,
 ) {
   val hasPhysicalKeyboard = mediaQuery { keyboardKind == UiMediaScope.KeyboardKind.Physical }
@@ -94,18 +96,28 @@ fun WorkspaceEditorMainPane(
 
   val allFiles = score.allFileNames
   val activeFile = if (selectedFileTab in allFiles) selectedFileTab else score.mainFileName
+  LaunchedEffect(activeFile) {
+    onActiveFileChanged(activeFile)
+  }
 
   // A jump that targets another file switches tabs first; the editor for that file then applies it.
   LaunchedEffect(jumpRequest?.nonce) {
     val jump = jumpRequest ?: return@LaunchedEffect
     val target = jump.fileName ?: return@LaunchedEffect
-    if (target in allFiles) {
-      selectedFileTab = target
+    val resolvedTab = if (target in allFiles) {
+      target
+    } else {
+      allFiles.firstOrNull { File(it).name == File(target).name }
+    }
+    if (resolvedTab != null) {
+      selectedFileTab = resolvedTab
     } else {
       onJumpConsumed(jump.nonce) // unknown file (e.g. a missing \include): nothing to move to
     }
   }
-  val editorJump = jumpRequest?.takeIf { it.fileName == null || it.fileName == activeFile }
+  val editorJump = jumpRequest?.takeIf { jump ->
+    jump.fileName == null || jump.fileName == activeFile || File(jump.fileName).name == File(activeFile).name
+  }
 
   // Editor text is owned by the editor; it only reloads when the file/score changes or an external
   // replacement (AI accept, future GitHub pull) bumps externalRevision, so typing is never clobbered.

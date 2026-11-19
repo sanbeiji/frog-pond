@@ -1,5 +1,6 @@
 package com.frogpond.editor.data
 
+import com.frogpond.compiler.LilyPondCompileResult
 import com.frogpond.compiler.LilyPondCompilerService
 import com.frogpond.compiler.NativeNoteAnnotation
 import com.frogpond.editor.editor.LilyPondSyntaxValidator
@@ -38,6 +39,12 @@ interface DataRepository {
   fun persistScore(scoreId: String)
 
   suspend fun compileScore(scoreId: String, enablePointAndClick: Boolean = true): ScoreProject?
+
+  /**
+   * Compiles a clean publication export (`-dno-point-and-click`, zero `textedit://` URIs) in an
+   * isolated `exports/<slug>/` staging directory without overwriting the open preview PDF.
+   */
+  suspend fun exportCleanScore(scoreId: String): LilyPondCompileResult?
 
   fun commitScoreToGitHub(scoreId: String): ScoreProject?
 }
@@ -167,6 +174,17 @@ class DefaultDataRepository(
     return updated
   }
 
+  override suspend fun exportCleanScore(scoreId: String): LilyPondCompileResult? {
+    val service = compilerService ?: return null
+    val snapshot = _scores.value.find { it.id == scoreId } ?: return null
+    return service.compileCleanExport(
+      scoreSlug = snapshot.slug,
+      mainFileName = snapshot.mainFileName,
+      lilyPondSource = snapshot.lilyPondSource,
+      partFiles = snapshot.partFiles,
+    )
+  }
+
   override fun commitScoreToGitHub(scoreId: String): ScoreProject? {
     // Phase 6 replaces this placeholder with real GitHub OAuth + Git Trees commits.
     var updated: ScoreProject? = null
@@ -279,7 +297,7 @@ class DefaultDataRepository(
 }
 
 internal fun NativeNoteAnnotation.toScoreNoteBox(index: Int): ScoreNoteBox = ScoreNoteBox(
-  id = "native-note-$index-$line-$column",
+  id = "native-note-$index-$pageIndex-$line-$column",
   pitchLabel = pitchLabel,
   line = line,
   column = column,
@@ -289,4 +307,5 @@ internal fun NativeNoteAnnotation.toScoreNoteBox(index: Int): ScoreNoteBox = Sco
   normY = normY,
   normW = normW,
   normH = normH,
+  pageIndex = pageIndex,
 )

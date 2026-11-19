@@ -265,6 +265,7 @@ data class ScoreNoteBox(
   val normY: Float = 0f,
   val normW: Float = 0.04f,
   val normH: Float = 0.03f,
+  val pageIndex: Int = 0,
 )
 
 @Serializable

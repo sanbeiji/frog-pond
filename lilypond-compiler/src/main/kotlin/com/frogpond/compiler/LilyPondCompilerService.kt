@@ -30,6 +30,7 @@ data class NativeNoteAnnotation(
   val normY: Float,
   val normW: Float,
   val normH: Float,
+  val pageIndex: Int = 0,
 )
 
 data class LilyPondCompileResult(
@@ -149,7 +150,7 @@ class LilyPondCompilerService(
       return found.toList()
     }
 
-    private fun indexOfBytes(haystack: ByteArray, needle: ByteArray, startIndex: Int): Int {
+    internal fun indexOfBytes(haystack: ByteArray, needle: ByteArray, startIndex: Int): Int {
       if (needle.isEmpty() || haystack.size - startIndex < needle.size) return -1
       val first = needle[0]
       val limit = haystack.size - needle.size
@@ -165,7 +166,7 @@ class LilyPondCompilerService(
       return -1
     }
 
-    private fun inflatePdfStreamOrNull(data: ByteArray, offset: Int, length: Int): ByteArray? {
+    internal fun inflatePdfStreamOrNull(data: ByteArray, offset: Int, length: Int): ByteArray? {
       if (length <= 0) return null
       return tryInflate(data, offset, length, nowrap = false)
         ?: tryInflate(data, offset, length, nowrap = true)
@@ -406,10 +407,55 @@ class LilyPondCompilerService(
     partFiles: Map<String, String> = emptyMap(),
     enablePointAndClick: Boolean = true,
     timeoutSeconds: Long = COMPILE_TIMEOUT_SECONDS,
+  ): LilyPondCompileResult = compileInDirectory(
+    workingDir = getScoreDirectory(scoreSlug),
+    outputSlug = scoreSlug,
+    mainFileName = mainFileName,
+    lilyPondSource = lilyPondSource,
+    partFiles = partFiles,
+    enablePointAndClick = enablePointAndClick,
+    timeoutSeconds = timeoutSeconds,
+  )
+
+  /**
+   * Compiles a clean publication PDF (`-dno-point-and-click`, zero `textedit://` URIs) and MIDI file
+   * inside an isolated `exports/<scoreSlug>/` staging folder so the open editor's interactive
+   * Point-and-Click PDF in `FrogPondScores/<scoreSlug>/` is never overwritten.
+   */
+  suspend fun compileCleanExport(
+    scoreSlug: String,
+    mainFileName: String,
+    lilyPondSource: String,
+    partFiles: Map<String, String> = emptyMap(),
+    timeoutSeconds: Long = COMPILE_TIMEOUT_SECONDS,
+  ): LilyPondCompileResult {
+    val exportDir = File(File(resolveRootFilesDir(), "exports"), scoreSlug).apply {
+      if (exists()) deleteRecursively()
+      mkdirs()
+    }
+    return compileInDirectory(
+      workingDir = exportDir,
+      outputSlug = scoreSlug,
+      mainFileName = mainFileName,
+      lilyPondSource = lilyPondSource,
+      partFiles = partFiles,
+      enablePointAndClick = false,
+      timeoutSeconds = timeoutSeconds,
+    )
+  }
+
+  private suspend fun compileInDirectory(
+    workingDir: File,
+    outputSlug: String,
+    mainFileName: String,
+    lilyPondSource: String,
+    partFiles: Map<String, String>,
+    enablePointAndClick: Boolean,
+    timeoutSeconds: Long,
   ): LilyPondCompileResult = withContext(Dispatchers.IO) {
     val startNs = System.nanoTime()
     val runtimeDir = ensureRuntimeExtracted()
-    val scoreDir = getScoreDirectory(scoreSlug)
+    val scoreDir = workingDir.apply { mkdirs() }
 
     // Write main .ly file and optional parts/*.ly files
     val mainLyFile = File(scoreDir, mainFileName)
@@ -446,19 +492,22 @@ class LilyPondCompilerService(
       )
     }
 
+    val notesTsvFile = File(scoreDir, "$outputSlug.notes.tsv")
+    notesTsvFile.delete()
+
     val pointAndClickFlag = if (enablePointAndClick) "-dpoint-and-click" else "-dno-point-and-click"
     val command = listOf(
       binaryFile.absolutePath,
       "-dbackend=cairo",
       pointAndClickFlag,
       "-o",
-      scoreSlug,
+      outputSlug,
       mainFileName,
     )
 
     // Redirect merged stdout/stderr to a log file instead of a pipe: OS pipe buffers are ~64 KB, so a
     // verbose compiler would otherwise block on write() while we sit in waitFor() until the timeout.
-    val logFile = File(scoreDir, "$scoreSlug.compile.log")
+    val logFile = File(scoreDir, "$outputSlug.compile.log")
     logFile.delete()
     val pb = ProcessBuilder(command)
       .directory(scoreDir)
@@ -532,20 +581,19 @@ class LilyPondCompilerService(
 
     val diagnostics = parseCompilerDiagnostics(outputText)
     val pdfFile = if (exitCode == 0) {
-      File(scoreDir, "$scoreSlug.pdf").takeIf { it.isFile && it.length() > 0L }
+      File(scoreDir, "$outputSlug.pdf").takeIf { it.isFile && it.length() > 0L }
     } else {
       null
     }
     val midiFile = if (exitCode == 0) {
-      File(scoreDir, "$scoreSlug.midi").takeIf { it.isFile && it.length() > 0L }
+      File(scoreDir, "$outputSlug.midi").takeIf { it.isFile && it.length() > 0L }
     } else {
       null
     }
-    val notesTsvFile = File(scoreDir, "$scoreSlug.notes.tsv")
-    val pointAndClickNotes = if (exitCode == 0 && enablePointAndClick) {
-      parsePointAndClickNotes(notesTsvFile)
-    } else {
-      emptyList()
+    val pointAndClickNotes = when {
+      exitCode != 0 || !enablePointAndClick || pdfFile == null -> emptyList()
+      notesTsvFile.isFile -> parsePointAndClickNotes(notesTsvFile)
+      else -> PdfPointAndClickParser.parse(pdfFile.readBytes(), scoreDir)
     }
 
     val isSuccess = exitCode == 0 && pdfFile != null && diagnostics.none { it.isError }
