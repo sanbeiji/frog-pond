@@ -36,7 +36,22 @@ class LiveEngravingPreviewTest {
     // Match the starter template card uniquely via its instrumentation subtitle so repeated runs
     // with existing saved "Solo Instrument" projects in FrogPondScores remain 100% idempotent.
     composeTestRule.onNodeWithText(ScoreTemplate.SoloInstrument.instrumentationSummary).performClick()
+    // MVP Create Score dialog lets the user confirm title/composer with live FrogPondScores/<slug> preview.
+    composeTestRule.onNodeWithText("Create Score").assertIsDisplayed().performClick()
     composeTestRule.onNodeWithText("Edit & Preview Score").performClick()
+
+    // MVP UI hides Post-MVP AI & GitHub controls while exposing local Undo/Redo & + Part controls.
+    assertTrue(
+      "Expected AI Compose button hidden in MVP",
+      composeTestRule.onAllNodesWithText("✨ AI Compose").fetchSemanticsNodes().isEmpty(),
+    )
+    assertTrue(
+      "Expected GitHub Commit button hidden in MVP",
+      composeTestRule.onAllNodesWithText("Commit to GitHub").fetchSemanticsNodes().isEmpty(),
+    )
+    composeTestRule.onNodeWithContentDescription("Undo edit").assertIsDisplayed()
+    composeTestRule.onNodeWithContentDescription("Redo edit").assertIsDisplayed()
+    composeTestRule.onNodeWithText("+ Part").assertIsDisplayed()
 
     // On compact screens, explicitly open the preview pane if it isn't already side-by-side.
     val expectedDesc = "Engraved Sheet Music PDF for ${ScoreTemplate.SoloInstrument.displayName}"

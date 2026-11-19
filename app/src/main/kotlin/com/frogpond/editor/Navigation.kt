@@ -66,11 +66,15 @@ import com.frogpond.compiler.LilyPondCompilerService
 import com.frogpond.editor.data.DefaultDataRepository
 import com.frogpond.editor.data.ScoreStorage
 import com.frogpond.editor.editor.EditorJump
+import com.frogpond.editor.model.ScoreProject
 import com.frogpond.editor.model.ScoreTemplate
 import com.frogpond.editor.ui.main.AiAssistantExtraPane
+import com.frogpond.editor.ui.main.CreateScoreDialog
+import com.frogpond.editor.ui.main.DeleteScoreDialog
 import com.frogpond.editor.ui.main.EmptyScoreDetailPlaceholder
 import com.frogpond.editor.ui.main.MainScreen
 import com.frogpond.editor.ui.main.MainScreenViewModel
+import com.frogpond.editor.ui.main.RenameScoreDialog
 import com.frogpond.editor.ui.main.ScoreOverviewDetailPane
 import com.frogpond.editor.ui.main.SettingsPane
 import com.frogpond.editor.ui.main.SheetMusicPreviewSupportingPane
@@ -290,13 +294,15 @@ class FrogPondWorkspaceSceneStrategy<T : Any>(
 fun MainNavigation(
   context: android.content.Context = LocalContext.current.applicationContext,
   viewModel: MainScreenViewModel = viewModel {
-    val compilerService = LilyPondCompilerService(context = context)
-    MainScreenViewModel(
-      dataRepository = DefaultDataRepository(
+    val appRepo = (context.applicationContext as? FrogPondApplication)?.dataRepository
+    val repository = appRepo ?: run {
+      val compilerService = LilyPondCompilerService(context = context)
+      DefaultDataRepository(
         compilerService = compilerService,
         storage = ScoreStorage(compilerService.getScoresRootDirectory()),
-      ),
-    )
+      )
+    }
+    MainScreenViewModel(dataRepository = repository)
   },
 ) {
   val uiContext = LocalContext.current
@@ -314,9 +320,17 @@ fun MainNavigation(
   var isOnline by rememberSaveable { mutableStateOf(true) }
   var geminiApiKeyConfigured by rememberSaveable { mutableStateOf(true) }
   var gitHubConnected by rememberSaveable { mutableStateOf(true) }
+  var autoIndentEnabled by rememberSaveable { mutableStateOf(true) }
+  var autoClosePairsEnabled by rememberSaveable { mutableStateOf(true) }
   var statusBanner by rememberSaveable { mutableStateOf("Native compiler ready") }
   var isNavBarVisible by rememberSaveable { mutableStateOf(true) }
   var pendingExportSourcePath by rememberSaveable { mutableStateOf<String?>(null) }
+
+  // Project lifecycle dialog state
+  var pendingCreateTemplate by remember { mutableStateOf<ScoreTemplate?>(null) }
+  var openWorkspaceOnCreate by remember { mutableStateOf(false) }
+  var scoreToRename by remember { mutableStateOf<ScoreProject?>(null) }
+  var scoreToDelete by remember { mutableStateOf<ScoreProject?>(null) }
 
   fun copyPendingExportToUri(destUri: android.net.Uri?) {
     val srcPath = pendingExportSourcePath
@@ -361,6 +375,8 @@ fun MainNavigation(
 
   // Never lose edits when the window loses focus or the app is backgrounded (Googlebook multi-window included).
   LifecycleEventEffect(Lifecycle.Event.ON_PAUSE) { viewModel.flushPendingSaves() }
+  // Pick up any external file edits/additions made via the Android / Googlebook Files app.
+  LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { viewModel.reloadFromStorage() }
 
   val scaffoldVisibilityState = rememberNavigationSuiteScaffoldState()
   LaunchedEffect(isNavBarVisible) {
@@ -407,14 +423,35 @@ fun MainNavigation(
     }
   }
 
+  fun requestCreateScore(template: ScoreTemplate, openWorkspaceImmediately: Boolean) {
+    openWorkspaceOnCreate = openWorkspaceImmediately
+    pendingCreateTemplate = template
+  }
+
+  fun handleDuplicateScore(score: ScoreProject, openWorkspace: Boolean) {
+    viewModel.duplicateScore(score.id) { result ->
+      result.onSuccess { duplicated ->
+        selectedScoreId = duplicated.id
+        statusBanner = "Duplicated '${score.title}' → FrogPondScores/${duplicated.slug}/"
+        if (openWorkspace) {
+          openWorkspaceForScore(duplicated.id, includePreviewPane = true)
+        } else {
+          backStack.removeAll { it is ScoreDetailKey }
+          backStack.add(ScoreDetailKey(duplicated.id))
+        }
+      }.onFailure { err ->
+        statusBanner = "Could not duplicate score: ${err.message}"
+      }
+    }
+  }
+
   val listDetailStrategy = remember(windowSizeClass) {
     FrogPondListDetailSceneStrategy<NavKey>(
       windowSizeClass = windowSizeClass,
       detailPlaceholder = {
         EmptyScoreDetailPlaceholder(
           onCreateFromTemplate = { template ->
-            val created = viewModel.createFromTemplate(template)
-            openWorkspaceForScore(created.id, includePreviewPane = true)
+            requestCreateScore(template, openWorkspaceImmediately = true)
           },
         )
       },
@@ -422,6 +459,84 @@ fun MainNavigation(
   }
   val supportingPaneStrategy = remember(windowSizeClass) {
     FrogPondWorkspaceSceneStrategy<NavKey>(windowSizeClass = windowSizeClass)
+  }
+
+  // Project lifecycle dialogs (Create, Rename, Delete)
+  pendingCreateTemplate?.let { template ->
+    CreateScoreDialog(
+      template = template,
+      existingSlugs = scores.mapTo(HashSet()) { it.slug },
+      onDismiss = { pendingCreateTemplate = null },
+      onCreate = { title, composer ->
+        val shouldOpenWorkspace = openWorkspaceOnCreate
+        pendingCreateTemplate = null
+        val created = viewModel.createFromTemplate(
+          template = template,
+          customTitle = title,
+          customComposer = composer,
+        )
+        selectedScoreId = created.id
+        statusBanner = "Created '${created.title}' at FrogPondScores/${created.slug}/${created.mainFileName}"
+        if (shouldOpenWorkspace) {
+          openWorkspaceForScore(created.id, includePreviewPane = true)
+        } else {
+          backStack.removeAll { it is ScoreDetailKey }
+          backStack.add(ScoreDetailKey(created.id))
+        }
+      },
+    )
+  }
+
+  scoreToRename?.let { target ->
+    RenameScoreDialog(
+      score = target,
+      otherScoreSlugs = scores.filter { it.id != target.id }.mapTo(HashSet()) { it.slug },
+      onDismiss = { scoreToRename = null },
+      onRename = { newTitle, newComposer ->
+        scoreToRename = null
+        viewModel.renameScore(target.id, newTitle, newComposer) { result ->
+          result.onSuccess { renamed ->
+            if (selectedScoreId == renamed.id && activeEditorFile == target.mainFileName) {
+              activeEditorFile = renamed.mainFileName
+            }
+            statusBanner = "Renamed to FrogPondScores/${renamed.slug}/${renamed.mainFileName}"
+          }.onFailure { err ->
+            statusBanner = "Rename failed: ${err.message}"
+          }
+        }
+      },
+    )
+  }
+
+  scoreToDelete?.let { target ->
+    DeleteScoreDialog(
+      score = target,
+      onDismiss = { scoreToDelete = null },
+      onConfirmDelete = {
+        scoreToDelete = null
+        val deletedId = target.id
+        val deletedTitle = target.title
+        viewModel.deleteScore(deletedId) { result ->
+          result.onSuccess {
+            backStack.removeAll { key ->
+              (key is ScoreDetailKey && key.scoreId == deletedId) ||
+                (key is WorkspaceEditorKey && key.scoreId == deletedId) ||
+                (key is WorkspacePreviewKey && key.scoreId == deletedId) ||
+                (key is WorkspaceAiAssistantKey && key.scoreId == deletedId)
+            }
+            if (backStack.isEmpty()) {
+              backStack.add(Main)
+            }
+            if (selectedScoreId == deletedId) {
+              selectedScoreId = scores.firstOrNull { it.id != deletedId }?.id.orEmpty()
+            }
+            statusBanner = "Deleted '$deletedTitle'"
+          }.onFailure { err ->
+            statusBanner = "Delete failed: ${err.message}"
+          }
+        }
+      },
+    )
   }
 
   NavigationSuiteScaffold(
@@ -450,7 +565,13 @@ fun MainNavigation(
       item(
         selected = isWorkspaceActive,
         onClick = {
-          openWorkspaceForScore(selectedScoreId, includePreviewPane = true)
+          val targetId = selectedScoreId.takeIf { id -> scores.any { it.id == id } }
+            ?: scores.firstOrNull()?.id
+          if (targetId != null) {
+            openWorkspaceForScore(targetId, includePreviewPane = true)
+          } else {
+            requestCreateScore(ScoreTemplate.Blank, openWorkspaceImmediately = true)
+          }
         },
         icon = {
           TooltipBox(
@@ -477,7 +598,17 @@ fun MainNavigation(
             positionProvider = TooltipDefaults.rememberTooltipPositionProvider(
               positioning = TooltipAnchorPosition.Above,
             ),
-            tooltip = { PlainTooltip { Text("AI, GitHub & compiler settings (Ctrl+3)") } },
+            tooltip = {
+              PlainTooltip {
+                Text(
+                  if (FrogPondFeatureFlags.enableAiAssistant || FrogPondFeatureFlags.enableCloudSync) {
+                    "AI, GitHub & compiler settings (Ctrl+3)"
+                  } else {
+                    "Local studio & editor settings (Ctrl+3)"
+                  },
+                )
+              }
+            },
             state = rememberTooltipState(),
           ) {
             Text("⚙️")
@@ -510,23 +641,22 @@ fun MainNavigation(
             true
           }
           event.isCtrlPressed && event.key == Key.N -> {
-            val created = viewModel.createFromTemplate(ScoreTemplate.SoloPlusPiano)
-            openWorkspaceForScore(created.id, includePreviewPane = true)
-            statusBanner = "Created '${created.title}' from Solo + Piano template"
+            requestCreateScore(ScoreTemplate.SoloPlusPiano, openWorkspaceImmediately = true)
             true
           }
           event.isCtrlPressed && event.key == Key.Enter -> {
+            val targetId = selectedScoreId.takeIf { id -> scores.any { it.id == id } } ?: return@onPreviewKeyEvent false
             if (backStack.none { it is WorkspacePreviewKey }) {
-              backStack.add(WorkspacePreviewKey(selectedScoreId))
+              backStack.add(WorkspacePreviewKey(targetId))
             }
-            viewModel.compileScoreInBackground(selectedScoreId) { compiled ->
+            viewModel.compileScoreInBackground(targetId) { compiled ->
               if (compiled != null) {
                 statusBanner = "Compiled ${compiled.mainFileName} via native Cairo backend in ${compiled.lastCompileDurationMs} ms"
               }
             }
             true
           }
-          event.isCtrlPressed && event.isShiftPressed && event.key == Key.G -> {
+          FrogPondFeatureFlags.enableCloudSync && event.isCtrlPressed && event.isShiftPressed && event.key == Key.G -> {
             if (isOnline && gitHubConnected) {
               val committed = viewModel.commitToGitHub(selectedScoreId)
               statusBanner = "Committed ${committed?.slug ?: selectedScoreId} to FrogPondScores@main (${committed?.lastGitHubCommitSha})"
@@ -535,7 +665,7 @@ fun MainNavigation(
             }
             true
           }
-          event.isCtrlPressed && event.key == Key.I -> {
+          FrogPondFeatureFlags.enableAiAssistant && event.isCtrlPressed && event.key == Key.I -> {
             if (backStack.any { it is WorkspaceAiAssistantKey }) {
               backStack.removeAll { it is WorkspaceAiAssistantKey }
             } else {
@@ -586,11 +716,11 @@ fun MainNavigation(
               },
               onOpenWorkspace = { scoreId -> openWorkspaceForScore(scoreId, includePreviewPane = true) },
               onCreateFromTemplate = { template ->
-                val created = viewModel.createFromTemplate(template)
-                selectedScoreId = created.id
-                backStack.removeAll { it is ScoreDetailKey }
-                backStack.add(ScoreDetailKey(created.id))
+                requestCreateScore(template, openWorkspaceImmediately = false)
               },
+              onRenameScore = { score -> scoreToRename = score },
+              onDuplicateScore = { score -> handleDuplicateScore(score, openWorkspace = false) },
+              onDeleteScore = { score -> scoreToDelete = score },
               viewModel = viewModel,
             )
           }
@@ -607,6 +737,9 @@ fun MainNavigation(
                 val committed = viewModel.commitToGitHub(score.id)
                 statusBanner = "Committed ${committed?.slug} to FrogPondScores@main (${committed?.lastGitHubCommitSha})"
               },
+              onRenameScore = { scoreToRename = score },
+              onDuplicateScore = { handleDuplicateScore(score, openWorkspace = false) },
+              onDeleteScore = { scoreToDelete = score },
             )
           }
 
@@ -643,7 +776,7 @@ fun MainNavigation(
                 }
               },
               onOpenAiAssistant = {
-                if (backStack.none { it is WorkspaceAiAssistantKey }) {
+                if (FrogPondFeatureFlags.enableAiAssistant && backStack.none { it is WorkspaceAiAssistantKey }) {
                   backStack.add(WorkspaceAiAssistantKey(score.id))
                 }
               },
@@ -656,6 +789,45 @@ fun MainNavigation(
                 }
               },
               onActiveFileChanged = { activeEditorFile = it },
+              onRequestRenameScore = { scoreToRename = score },
+              onRequestDuplicateScore = { handleDuplicateScore(score, openWorkspace = true) },
+              onRequestDeleteScore = { scoreToDelete = score },
+              onAddPartFile = { partName, insertInclude, onCreated ->
+                viewModel.addPartFile(score.id, partName, insertInclude) { result ->
+                  result.onSuccess { (_, createdPath) ->
+                    statusBanner = if (insertInclude) {
+                      "Added $createdPath and inserted \\include in ${score.mainFileName}"
+                    } else {
+                      "Added $createdPath"
+                    }
+                    onCreated(createdPath)
+                  }.onFailure { err ->
+                    statusBanner = "Could not add part: ${err.message}"
+                  }
+                }
+              },
+              onRenamePartFile = { oldPartPath, newPartName, onRenamed ->
+                viewModel.renamePartFile(score.id, oldPartPath, newPartName) { result ->
+                  result.onSuccess { (_, newPath) ->
+                    statusBanner = "Renamed $oldPartPath → $newPath"
+                    onRenamed(newPath)
+                  }.onFailure { err ->
+                    statusBanner = "Could not rename part: ${err.message}"
+                  }
+                }
+              },
+              onDeletePartFile = { partPath, removeInclude, onDeleted ->
+                viewModel.deletePartFile(score.id, partPath, removeInclude) { result ->
+                  result.onSuccess {
+                    statusBanner = "Deleted $partPath"
+                    onDeleted()
+                  }.onFailure { err ->
+                    statusBanner = "Could not delete part: ${err.message}"
+                  }
+                }
+              },
+              autoIndentEnabled = autoIndentEnabled,
+              autoClosePairsEnabled = autoClosePairsEnabled,
             )
           }
 
@@ -769,6 +941,16 @@ fun MainNavigation(
               onGeminiConfiguredToggle = { geminiApiKeyConfigured = it },
               gitHubConnected = gitHubConnected,
               onGitHubConnectedToggle = { gitHubConnected = it },
+              autoIndentEnabled = autoIndentEnabled,
+              onAutoIndentToggle = { autoIndentEnabled = it },
+              autoClosePairsEnabled = autoClosePairsEnabled,
+              onAutoClosePairsToggle = { autoClosePairsEnabled = it },
+              scoresRootPath = viewModel.scoresRootPath,
+              onRefreshScoresFromDisk = {
+                viewModel.reloadFromStorage {
+                  statusBanner = "Refreshed FrogPondScores from local storage"
+                }
+              },
             )
           }
         },

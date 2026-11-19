@@ -271,6 +271,125 @@ class MainScreenViewModelTest {
     assertTrue(repository.scores.value.first { it.id == created.id }.diagnostics.any { it.isError })
   }
 
+  // ---- Local project naming, rename, duplicate, delete & parts/*.ly ----------------------
+
+  @Test
+  fun createScoreFromTemplate_customTitleAndComposer_updatesHeaderAndNormalizesDiacritics() {
+    val repository = DefaultDataRepository(storage = ScoreStorage(tempDir))
+    val created = repository.createScoreFromTemplate(
+      template = ScoreTemplate.SoloInstrument,
+      customTitle = "Café Étude No. 1",
+      customComposer = "Clara Schumann",
+    )
+
+    assertEquals("cafe-etude-no-1", created.slug)
+    assertEquals("cafe-etude-no-1.ly", created.mainFileName)
+    assertEquals("Clara Schumann", created.composer)
+    assertTrue(created.lilyPondSource.contains("title = \"Café Étude No. 1\""))
+    assertTrue(created.lilyPondSource.contains("composer = \"Clara Schumann\""))
+  }
+
+  @Test
+  fun renameScore_atomicallyRenamesFolderArtifactsMetadataAndRejectsCollisions() {
+    val storage = ScoreStorage(tempDir)
+    val repository = DefaultDataRepository(storage = storage)
+    val created = repository.createScoreFromTemplate(ScoreTemplate.Blank, "Original Draft", "Alice")
+    repository.persistScore(created.id)
+    // Simulate compiled outputs on disk next to the .ly file
+    File(tempDir, "${created.slug}/${created.slug}.pdf").writeBytes("%PDF-1.7\n".toByteArray())
+    File(tempDir, "${created.slug}/${created.slug}.midi").writeBytes("MThd".toByteArray())
+
+    val renamed = repository.renameScore(created.id, "Symphony Sketch", "Bob").getOrThrow()
+    assertEquals(created.id, renamed.id) // id stays stable!
+    assertEquals("symphony-sketch", renamed.slug)
+    assertEquals("symphony-sketch.ly", renamed.mainFileName)
+    assertEquals("Bob", renamed.composer)
+    assertTrue(renamed.lilyPondSource.contains("title = \"Symphony Sketch\""))
+    assertTrue(renamed.lilyPondSource.contains("composer = \"Bob\""))
+
+    assertFalse(File(tempDir, "original-draft").exists())
+    assertTrue(File(tempDir, "symphony-sketch/symphony-sketch.ly").isFile)
+    assertTrue(File(tempDir, "symphony-sketch/symphony-sketch.pdf").isFile)
+    assertTrue(File(tempDir, "symphony-sketch/symphony-sketch.midi").isFile)
+    assertTrue(File(tempDir, "symphony-sketch/project.json").isFile)
+
+    // Colliding slug with another score must be rejected cleanly
+    val other = repository.createScoreFromTemplate(ScoreTemplate.Blank, "Nocturne")
+    val collision = repository.renameScore(other.id, "Symphony Sketch")
+    assertTrue(collision.isFailure)
+    assertTrue(File(tempDir, "symphony-sketch/symphony-sketch.ly").isFile)
+  }
+
+  @Test
+  fun duplicateAndDeleteScore_clonesPartsAndCleansUpDisk() {
+    val storage = ScoreStorage(tempDir)
+    val repository = DefaultDataRepository(storage = storage)
+    val choral = repository.scores.value.first { it.slug == "choral-prelude" }
+
+    val copy = repository.duplicateScore(choral.id).getOrThrow()
+    assertTrue(copy.id != choral.id)
+    assertTrue(copy.slug != choral.slug)
+    assertEquals(choral.partFiles.keys, copy.partFiles.keys)
+    assertTrue(File(tempDir, "${copy.slug}/${copy.mainFileName}").isFile)
+    assertTrue(File(tempDir, "${copy.slug}/parts/soprano.ly").isFile)
+
+    repository.deleteScore(copy.id).getOrThrow()
+    assertFalse(File(tempDir, copy.slug).exists())
+    assertTrue(repository.scores.value.none { it.id == copy.id })
+  }
+
+  @Test
+  fun partFileLifecycle_addRenameDeleteUpdatesIncludesAndPrunesDisk() {
+    val storage = ScoreStorage(tempDir)
+    val repository = DefaultDataRepository(storage = storage)
+    val created = repository.createScoreFromTemplate(ScoreTemplate.Blank, "Chamber Piece")
+    repository.persistScore(created.id)
+
+    val (afterAdd, addedPath) = repository.addPartFile(created.id, "Violin 1", insertIncludeInMain = true).getOrThrow()
+    assertEquals("parts/violin-1.ly", addedPath)
+    assertTrue(afterAdd.lilyPondSource.contains("\\include \"parts/violin-1.ly\""))
+    assertTrue(afterAdd.partFiles[addedPath]!!.contains("violinOne = \\relative"))
+    assertTrue(
+      "Generated part stub must have zero syntax errors",
+      afterAdd.diagnostics.none { it.isError },
+    )
+    assertTrue(File(tempDir, "${created.slug}/parts/violin-1.ly").isFile)
+
+    val (afterRename, renamedPath) = repository.renamePartFile(created.id, addedPath, "First Violin").getOrThrow()
+    assertEquals("parts/first-violin.ly", renamedPath)
+    assertTrue(afterRename.lilyPondSource.contains("\\include \"parts/first-violin.ly\""))
+    assertFalse(afterRename.lilyPondSource.contains("\\include \"parts/violin-1.ly\""))
+    assertFalse("Old part file should be pruned on disk", File(tempDir, "${created.slug}/parts/violin-1.ly").exists())
+    assertTrue(File(tempDir, "${created.slug}/parts/first-violin.ly").isFile)
+
+    val afterDelete = repository.deletePartFile(created.id, renamedPath, removeIncludeFromMain = true).getOrThrow()
+    assertFalse(afterDelete.partFiles.containsKey(renamedPath))
+    assertFalse(afterDelete.lilyPondSource.contains("\\include \"parts/first-violin.ly\""))
+    assertFalse(File(tempDir, "${created.slug}/parts/first-violin.ly").exists())
+  }
+
+  @Test
+  fun reloadFromStorage_discoversExternallyAddedScoresAndPreservesDirtyBuffers() {
+    val storage = ScoreStorage(tempDir)
+    val repository = DefaultDataRepository(storage = storage)
+    val dirty = repository.scores.value.first()
+    repository.updateScoreFile(dirty.id, dirty.mainFileName, "% unsaved in-memory edit")
+
+    // Simulate user dropping a raw .ly score folder via the Android Files app (no project.json)
+    val externalDir = File(tempDir, "external-waltz").apply { mkdirs() }
+    File(externalDir, "external-waltz.ly").writeText("\\version \"2.24.0\"\n{ c'4 e' g' }")
+
+    repository.reloadFromStorage(skipScoreIds = setOf(dirty.id))
+
+    val discovered = repository.scores.value.find { it.slug == "external-waltz" }
+    assertNotNull("Expected externally added score folder to be adopted", discovered)
+    assertEquals("external-waltz.ly", discovered!!.mainFileName)
+    assertEquals(
+      "% unsaved in-memory edit",
+      repository.scores.value.first { it.id == dirty.id }.lilyPondSource,
+    )
+  }
+
   // ---- Native compiler integration -------------------------------------------------------
 
   @Test

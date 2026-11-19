@@ -1,6 +1,7 @@
 package com.frogpond.editor.data
 
 import com.frogpond.compiler.LilyPondCompilerService
+import com.frogpond.compiler.PdfPointAndClickParser
 import com.frogpond.editor.model.ScoreProject
 import com.frogpond.editor.model.ScoreTemplate
 import java.io.File
@@ -36,7 +37,12 @@ internal data class ScoreMetadata(
  *
  * All writes go through a temp file + atomic rename so a crash mid-save never leaves a truncated score.
  */
-class ScoreStorage(private val rootDir: File) {
+class ScoreStorage(
+  private val rootDir: File,
+  private val onStorageChanged: (() -> Unit)? = null,
+) {
+  val scoresRootDir: File get() = rootDir
+
   private val json = Json {
     prettyPrint = true
     ignoreUnknownKeys = true
@@ -52,18 +58,55 @@ class ScoreStorage(private val rootDir: File) {
     seedMarker.writeText("1")
   }
 
-  /** Loads every valid project folder, most recently saved first. Unreadable folders are skipped. */
+  /**
+   * Loads every valid project folder, most recently modified first.
+   * Also adopts folders created externally (e.g. via the system Files app / DocumentsProvider)
+   * that contain at least one `.ly` file even without a `project.json` sidecar.
+   */
   fun loadAll(): List<ScoreProject> {
-    val dirs = rootDir.listFiles { file -> file.isDirectory && File(file, METADATA_FILE).isFile } ?: return emptyList()
+    val dirs = rootDir.listFiles { file ->
+      file.isDirectory &&
+        !file.name.startsWith(".") &&
+        (File(file, METADATA_FILE).isFile || hasTopLevelLilyPondFile(file))
+    } ?: return emptyList()
     return dirs
-      .sortedByDescending { File(it, METADATA_FILE).lastModified() }
+      .sortedByDescending { lastModifiedOf(it) }
       .mapNotNull { dir -> runCatching { load(dir) }.getOrNull() }
   }
 
+  private fun hasTopLevelLilyPondFile(dir: File): Boolean =
+    dir.listFiles { f -> f.isFile && f.extension == "ly" }?.isNotEmpty() == true
+
+  private fun lastModifiedOf(dir: File): Long {
+    val meta = File(dir, METADATA_FILE)
+    if (meta.isFile) return meta.lastModified()
+    return dir.listFiles()?.maxOfOrNull { it.lastModified() } ?: dir.lastModified()
+  }
+
   private fun load(dir: File): ScoreProject {
-    val metadata = json.decodeFromString<ScoreMetadata>(File(dir, METADATA_FILE).readText())
-    require(isSafeFileName(metadata.mainFileName)) { "Unsafe main file name: ${metadata.mainFileName}" }
     val slug = dir.name
+    require(isSafeSlug(slug)) { "Unsafe score folder name: $slug" }
+
+    val metaFile = File(dir, METADATA_FILE)
+    val metadata = if (metaFile.isFile) {
+      json.decodeFromString<ScoreMetadata>(metaFile.readText())
+    } else {
+      val preferredMain = File(dir, "$slug.ly").takeIf { it.isFile }
+        ?: dir.listFiles { f -> f.isFile && f.extension == "ly" }?.sortedBy { it.name }?.firstOrNull()
+        ?: throw IOException("No .ly file found in $dir")
+      val humanTitle = slug.split('-').filter { it.isNotEmpty() }
+        .joinToString(" ") { part -> part.replaceFirstChar { it.uppercaseChar() } }
+        .ifBlank { slug }
+      ScoreMetadata(
+        id = slug,
+        title = humanTitle,
+        composer = "FrogPond Composer",
+        templateId = ScoreTemplate.Blank.id,
+        mainFileName = preferredMain.name,
+      )
+    }
+
+    require(isSafeFileName(metadata.mainFileName)) { "Unsafe main file name: ${metadata.mainFileName}" }
 
     val mainFile = File(dir, metadata.mainFileName)
     val partsDir = File(dir, PARTS_DIR)
@@ -78,8 +121,15 @@ class ScoreStorage(private val rootDir: File) {
 
     val pdf = File(dir, "$slug.pdf").takeIf { it.isFile && it.length() > 0L }
     val midi = File(dir, "$slug.midi").takeIf { it.isFile && it.length() > 0L }
-    val notes = LilyPondCompilerService.parsePointAndClickNotes(File(dir, "$slug.notes.tsv"))
-      .mapIndexed { index, note -> note.toScoreNoteBox(index) }
+    val parsedPdfNotes = if (pdf != null) {
+      runCatching { PdfPointAndClickParser.parse(pdf.readBytes(), dir) }.getOrDefault(emptyList())
+    } else {
+      emptyList()
+    }
+    val nativeNotes = parsedPdfNotes.ifEmpty {
+      LilyPondCompilerService.parsePointAndClickNotes(File(dir, "$slug.notes.tsv"))
+    }
+    val notes = nativeNotes.mapIndexed { index, note -> note.toScoreNoteBox(index) }
 
     return ScoreProject(
       id = metadata.id,
@@ -100,7 +150,7 @@ class ScoreStorage(private val rootDir: File) {
     )
   }
 
-  /** Writes the score's `.ly` files and metadata. Throws [IOException] on failure. */
+  /** Writes the score's `.ly` files, prunes deleted `parts/<name>.ly` files, and writes metadata. */
   @Throws(IOException::class)
   fun save(score: ScoreProject) {
     require(isSafeSlug(score.slug)) { "Unsafe score slug: ${score.slug}" }
@@ -108,9 +158,28 @@ class ScoreStorage(private val rootDir: File) {
     val dir = File(rootDir, score.slug).apply { mkdirs() }
 
     writeAtomically(File(dir, score.mainFileName), score.lilyPondSource)
+    val expectedPartFiles = HashSet<File>()
     score.partFiles.forEach { (relativePath, text) ->
-      writeAtomically(resolveInside(dir, relativePath), text)
+      val target = resolveInside(dir, relativePath)
+      expectedPartFiles += target
+      writeAtomically(target, text)
     }
+
+    // Prune orphaned .ly files under parts/ that were renamed or removed from score.partFiles.
+    val partsDir = File(dir, PARTS_DIR)
+    if (partsDir.isDirectory) {
+      partsDir.walkTopDown()
+        .filter { it.isFile && it.extension == "ly" }
+        .forEach { existing ->
+          if (existing.canonicalFile !in expectedPartFiles) {
+            existing.delete()
+          }
+        }
+      if (score.partFiles.isEmpty() && partsDir.listFiles().isNullOrEmpty()) {
+        partsDir.delete()
+      }
+    }
+
     val metadata = ScoreMetadata(
       id = score.id,
       title = score.title,
@@ -123,6 +192,64 @@ class ScoreStorage(private val rootDir: File) {
       lastGitHubCommitSha = score.lastGitHubCommitSha,
     )
     writeAtomically(File(dir, METADATA_FILE), json.encodeToString(ScoreMetadata.serializer(), metadata))
+    onStorageChanged?.invoke()
+  }
+
+  /**
+   * Atomically renames a score's folder (`<oldSlug>/` -> `<newSlug>/`), main `.ly` file, and
+   * compiled `.pdf`/`.midi`/`.notes.tsv` outputs, then persists updated metadata.
+   */
+  @Throws(IOException::class)
+  fun renameScore(oldSlug: String, oldMainFileName: String, updatedScore: ScoreProject) {
+    require(isSafeSlug(oldSlug)) { "Unsafe source score slug: $oldSlug" }
+    require(isSafeSlug(updatedScore.slug)) { "Unsafe target score slug: ${updatedScore.slug}" }
+    require(isSafeFileName(oldMainFileName)) { "Unsafe source main file name: $oldMainFileName" }
+    require(isSafeFileName(updatedScore.mainFileName)) { "Unsafe target main file name: ${updatedScore.mainFileName}" }
+
+    rootDir.mkdirs()
+    val oldDir = resolveInside(rootDir, oldSlug)
+    val newDir = resolveInside(rootDir, updatedScore.slug)
+
+    if (oldSlug != updatedScore.slug) {
+      require(!newDir.exists()) { "A score named '${updatedScore.slug}' already exists" }
+      if (oldDir.isDirectory) {
+        Files.move(oldDir.toPath(), newDir.toPath())
+        renameSiblingIfExists(newDir, oldMainFileName, updatedScore.mainFileName)
+        renameSiblingIfExists(newDir, "$oldSlug.pdf", "${updatedScore.slug}.pdf")
+        renameSiblingIfExists(newDir, "$oldSlug.midi", "${updatedScore.slug}.midi")
+        renameSiblingIfExists(newDir, "$oldSlug.notes.tsv", "${updatedScore.slug}.notes.tsv")
+      }
+    } else if (oldMainFileName != updatedScore.mainFileName && oldDir.isDirectory) {
+      renameSiblingIfExists(oldDir, oldMainFileName, updatedScore.mainFileName)
+    }
+
+    save(updatedScore)
+  }
+
+  /** Permanently deletes `FrogPondScores/<slug>/` from local storage. */
+  @Throws(IOException::class)
+  fun deleteScore(slug: String) {
+    require(isSafeSlug(slug)) { "Unsafe score slug: $slug" }
+    if (!rootDir.exists()) return
+    val dir = resolveInside(rootDir, slug)
+    if (dir.exists()) {
+      if (!dir.deleteRecursively()) {
+        throw IOException("Failed to delete score folder: ${dir.name}")
+      }
+      onStorageChanged?.invoke()
+    }
+  }
+
+  /** Returns the expected file path for a compiled artifact inside [slug]. */
+  fun artifactFile(slug: String, fileName: String): File =
+    File(File(rootDir, slug), fileName)
+
+  private fun renameSiblingIfExists(dir: File, oldName: String, newName: String) {
+    if (oldName == newName) return
+    val src = File(dir, oldName)
+    if (!src.isFile) return
+    val dst = File(dir, newName)
+    Files.move(src.toPath(), dst.toPath(), StandardCopyOption.REPLACE_EXISTING)
   }
 
   private fun writeAtomically(target: File, text: String) {
@@ -141,7 +268,7 @@ class ScoreStorage(private val rootDir: File) {
   private fun resolveInside(dir: File, relativePath: String): File {
     val resolved = File(dir, relativePath).canonicalFile
     require(resolved.path.startsWith(dir.canonicalPath + File.separator)) {
-      "Part path escapes score folder: $relativePath"
+      "Path escapes parent folder: $relativePath"
     }
     return resolved
   }

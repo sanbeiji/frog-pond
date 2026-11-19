@@ -3,14 +3,17 @@ package com.frogpond.editor.ui.main
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlexAlignItems
 import androidx.compose.foundation.layout.FlexBox
 import androidx.compose.foundation.layout.FlexWrap
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
@@ -21,6 +24,8 @@ import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.MaterialTheme
@@ -45,13 +50,23 @@ import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.ExperimentalMediaQueryApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.UiMediaScope
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isCtrlPressed
+import androidx.compose.ui.input.key.isShiftPressed
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.mediaQuery
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.frogpond.editor.FrogPondFeatureFlags
 import com.frogpond.editor.editor.CodeEditorState
 import com.frogpond.editor.editor.EditorJump
 import com.frogpond.editor.editor.LILYPOND_QUICK_SYMBOLS
@@ -87,12 +102,26 @@ fun WorkspaceEditorMainPane(
   onOpenAiAssistant: () -> Unit,
   onCommitToGitHub: () -> Unit,
   onActiveFileChanged: (String) -> Unit = {},
+  onRequestRenameScore: () -> Unit = {},
+  onRequestDuplicateScore: () -> Unit = {},
+  onRequestDeleteScore: () -> Unit = {},
+  onAddPartFile: (partNameInput: String, insertInclude: Boolean, onCreated: (String) -> Unit) -> Unit = { _, _, _ -> },
+  onRenamePartFile: (oldPartPath: String, newPartNameInput: String, onRenamed: (String) -> Unit) -> Unit = { _, _, _ -> },
+  onDeletePartFile: (partPath: String, removeInclude: Boolean, onDeleted: () -> Unit) -> Unit = { _, _, _ -> },
+  autoIndentEnabled: Boolean = true,
+  autoClosePairsEnabled: Boolean = true,
   modifier: Modifier = Modifier,
 ) {
   val hasPhysicalKeyboard = mediaQuery { keyboardKind == UiMediaScope.KeyboardKind.Physical }
   var forceShowTouchToolbar by rememberSaveable { mutableStateOf(false) }
   var selectedFileTab by rememberSaveable(score.id) { mutableStateOf(score.mainFileName) }
   val symbolToolbarScrollState = rememberScrollState()
+
+  var scoreMenuExpanded by remember { mutableStateOf(false) }
+  var partMenuForPath by remember { mutableStateOf<String?>(null) }
+  var showAddPartDialog by remember { mutableStateOf(false) }
+  var partToRename by remember { mutableStateOf<String?>(null) }
+  var partToDelete by remember { mutableStateOf<String?>(null) }
 
   val allFiles = score.allFileNames
   val activeFile = if (selectedFileTab in allFiles) selectedFileTab else score.mainFileName
@@ -120,16 +149,85 @@ fun WorkspaceEditorMainPane(
   }
 
   // Editor text is owned by the editor; it only reloads when the file/score changes or an external
-  // replacement (AI accept, future GitHub pull) bumps externalRevision, so typing is never clobbered.
+  // replacement (part \include update, rename, Files-app edit, AI accept) bumps externalRevision.
   val editorState = remember(score.id, activeFile, score.externalRevision) {
     CodeEditorState(score.sourceOf(activeFile).orEmpty())
+  }
+
+  if (showAddPartDialog) {
+    AddPartDialog(
+      mainFileName = score.mainFileName,
+      existingPartPaths = score.partFiles.keys,
+      onDismiss = { showAddPartDialog = false },
+      onAddPart = { partNameInput, insertInclude ->
+        showAddPartDialog = false
+        onAddPartFile(partNameInput, insertInclude) { createdPath ->
+          selectedFileTab = createdPath
+        }
+      },
+    )
+  }
+
+  partToRename?.let { oldPath ->
+    RenamePartDialog(
+      currentPartPath = oldPath,
+      otherPartPaths = score.partFiles.keys - oldPath,
+      onDismiss = { partToRename = null },
+      onRenamePart = { newPartName ->
+        partToRename = null
+        onRenamePartFile(oldPath, newPartName) { renamedPath ->
+          selectedFileTab = renamedPath
+        }
+      },
+    )
+  }
+
+  partToDelete?.let { pathToDelete ->
+    DeletePartDialog(
+      partPath = pathToDelete,
+      mainFileName = score.mainFileName,
+      onDismiss = { partToDelete = null },
+      onConfirmDelete = { removeInclude ->
+        partToDelete = null
+        onDeletePartFile(pathToDelete, removeInclude) {
+          if (selectedFileTab == pathToDelete) {
+            selectedFileTab = score.mainFileName
+          }
+        }
+      },
+    )
   }
 
   Column(
     modifier = modifier
       .fillMaxSize()
       .imePadding()
-      .padding(12.dp),
+      .padding(12.dp)
+      .onPreviewKeyEvent { event ->
+        if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+        when {
+          event.isCtrlPressed && !event.isShiftPressed && event.key == Key.Z -> {
+            if (editorState.canUndo) {
+              editorState.undo()
+              true
+            } else {
+              false
+            }
+          }
+          event.isCtrlPressed && (
+            (event.isShiftPressed && event.key == Key.Z) ||
+              (!event.isShiftPressed && event.key == Key.Y)
+          ) -> {
+            if (editorState.canRedo) {
+              editorState.redo()
+              true
+            } else {
+              false
+            }
+          }
+          else -> false
+        }
+      },
     verticalArrangement = Arrangement.spacedBy(8.dp),
   ) {
     FlexBox(
@@ -140,12 +238,104 @@ fun WorkspaceEditorMainPane(
       },
       modifier = Modifier.fillMaxWidth(),
     ) {
-      Text(
-        text = "${score.title} (${score.mainFileName})",
-        style = MaterialTheme.typography.titleMedium,
-        fontWeight = FontWeight.Bold,
+      Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
         modifier = Modifier.flex { grow(1f) },
-      )
+      ) {
+        Text(
+          text = "${score.title} (${score.mainFileName})",
+          style = MaterialTheme.typography.titleMedium,
+          fontWeight = FontWeight.Bold,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
+          modifier = Modifier.weight(1f, fill = false),
+        )
+        Box {
+          OutlinedButton(
+            onClick = { scoreMenuExpanded = true },
+            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+            modifier = Modifier
+              .height(28.dp)
+              .semantics { contentDescription = "Score project actions" }
+              .pointerHoverIcon(PointerIcon.Hand),
+          ) {
+            Text("⋮", style = MaterialTheme.typography.labelMedium)
+          }
+          DropdownMenu(
+            expanded = scoreMenuExpanded,
+            onDismissRequest = { scoreMenuExpanded = false },
+          ) {
+            DropdownMenuItem(
+              text = { Text("Rename Score…") },
+              onClick = {
+                scoreMenuExpanded = false
+                onRequestRenameScore()
+              },
+            )
+            DropdownMenuItem(
+              text = { Text("Duplicate Score") },
+              onClick = {
+                scoreMenuExpanded = false
+                onRequestDuplicateScore()
+              },
+            )
+            DropdownMenuItem(
+              text = { Text("Delete Score…", color = MaterialTheme.colorScheme.error) },
+              onClick = {
+                scoreMenuExpanded = false
+                onRequestDeleteScore()
+              },
+            )
+          }
+        }
+      }
+
+      // Undo / Redo toolbar buttons (backed by Compose TextFieldState.undoState)
+      Row(
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        TooltipBox(
+          positionProvider = TooltipDefaults.rememberTooltipPositionProvider(
+            positioning = TooltipAnchorPosition.Above,
+          ),
+          tooltip = { PlainTooltip { Text("Undo (Ctrl+Z)") } },
+          state = rememberTooltipState(),
+        ) {
+          OutlinedButton(
+            onClick = { editorState.undo() },
+            enabled = editorState.canUndo,
+            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+            modifier = Modifier
+              .height(34.dp)
+              .semantics { contentDescription = "Undo edit" }
+              .pointerHoverIcon(if (editorState.canUndo) PointerIcon.Hand else PointerIcon.Default),
+          ) {
+            Text("↶", style = MaterialTheme.typography.titleSmall)
+          }
+        }
+
+        TooltipBox(
+          positionProvider = TooltipDefaults.rememberTooltipPositionProvider(
+            positioning = TooltipAnchorPosition.Above,
+          ),
+          tooltip = { PlainTooltip { Text("Redo (Ctrl+Shift+Z)") } },
+          state = rememberTooltipState(),
+        ) {
+          OutlinedButton(
+            onClick = { editorState.redo() },
+            enabled = editorState.canRedo,
+            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+            modifier = Modifier
+              .height(34.dp)
+              .semantics { contentDescription = "Redo edit" }
+              .pointerHoverIcon(if (editorState.canRedo) PointerIcon.Hand else PointerIcon.Default),
+          ) {
+            Text("↷", style = MaterialTheme.typography.titleSmall)
+          }
+        }
+      }
 
       TooltipBox(
         positionProvider = TooltipDefaults.rememberTooltipPositionProvider(
@@ -162,87 +352,131 @@ fun WorkspaceEditorMainPane(
         }
       }
 
-      TooltipBox(
-        positionProvider = TooltipDefaults.rememberTooltipPositionProvider(
-          positioning = TooltipAnchorPosition.Above,
-        ),
-        tooltip = {
-          PlainTooltip {
-            Text(
-              if (!isOnline) {
-                "AI composition unavailable while offline"
-              } else if (!geminiConfigured) {
-                "Configure Gemini API key in Settings first"
-              } else {
-                "Open Gemini AI composition assistant (Ctrl+I)"
-              },
-            )
-          }
-        },
-        state = rememberTooltipState(),
-      ) {
-        FilledTonalButton(
-          onClick = onOpenAiAssistant,
-          enabled = isOnline && geminiConfigured,
-          modifier = Modifier.pointerHoverIcon(
-            if (isOnline && geminiConfigured) PointerIcon.Hand else PointerIcon.Default,
+      if (FrogPondFeatureFlags.enableAiAssistant) {
+        TooltipBox(
+          positionProvider = TooltipDefaults.rememberTooltipPositionProvider(
+            positioning = TooltipAnchorPosition.Above,
           ),
+          tooltip = {
+            PlainTooltip {
+              Text(
+                if (!isOnline) {
+                  "AI composition unavailable while offline"
+                } else if (!geminiConfigured) {
+                  "Configure Gemini API key in Settings first"
+                } else {
+                  "Open Gemini AI composition assistant (Ctrl+I)"
+                },
+              )
+            }
+          },
+          state = rememberTooltipState(),
         ) {
-          Text(if (isOnline) "✨ AI Compose" else "✨ AI (Offline)")
+          FilledTonalButton(
+            onClick = onOpenAiAssistant,
+            enabled = isOnline && geminiConfigured,
+            modifier = Modifier.pointerHoverIcon(
+              if (isOnline && geminiConfigured) PointerIcon.Hand else PointerIcon.Default,
+            ),
+          ) {
+            Text(if (isOnline) "✨ AI Compose" else "✨ AI (Offline)")
+          }
         }
       }
 
-      TooltipBox(
-        positionProvider = TooltipDefaults.rememberTooltipPositionProvider(
-          positioning = TooltipAnchorPosition.Above,
-        ),
-        tooltip = {
-          PlainTooltip {
-            Text(
-              if (isOnline) {
-                "Commit project & PDF/MIDI to GitHub FrogPondScores (Ctrl+Shift+G)"
-              } else {
-                "Connect to the internet to commit to GitHub"
-              },
-            )
-          }
-        },
-        state = rememberTooltipState(),
-      ) {
-        OutlinedButton(
-          onClick = onCommitToGitHub,
-          enabled = isOnline,
-          modifier = Modifier.pointerHoverIcon(
-            if (isOnline) PointerIcon.Hand else PointerIcon.Default,
+      if (FrogPondFeatureFlags.enableCloudSync) {
+        TooltipBox(
+          positionProvider = TooltipDefaults.rememberTooltipPositionProvider(
+            positioning = TooltipAnchorPosition.Above,
           ),
+          tooltip = {
+            PlainTooltip {
+              Text(
+                if (isOnline) {
+                  "Commit project & PDF/MIDI to GitHub FrogPondScores (Ctrl+Shift+G)"
+                } else {
+                  "Connect to the internet to commit to GitHub"
+                },
+              )
+            }
+          },
+          state = rememberTooltipState(),
         ) {
-          Text(if (score.isSyncedToGitHub) "GitHub ✓" else "Commit to GitHub")
+          OutlinedButton(
+            onClick = onCommitToGitHub,
+            enabled = isOnline,
+            modifier = Modifier.pointerHoverIcon(
+              if (isOnline) PointerIcon.Hand else PointerIcon.Default,
+            ),
+          ) {
+            Text(if (score.isSyncedToGitHub) "GitHub ✓" else "Commit to GitHub")
+          }
         }
       }
     }
 
-    // File tabs for multi-file scores (main score + parts/*.ly)
-    if (allFiles.size > 1) {
-      FlexBox(
-        config = {
-          wrap(FlexWrap.Wrap)
-          gap(6.dp)
-        },
-        modifier = Modifier.fillMaxWidth(),
-      ) {
-        allFiles.forEach { fileName ->
+    // File tabs for main score + parts/*.ly management (+ Part, Rename Part, Delete Part)
+    FlexBox(
+      config = {
+        wrap(FlexWrap.Wrap)
+        alignItems(FlexAlignItems.Center)
+        gap(6.dp)
+      },
+      modifier = Modifier.fillMaxWidth(),
+    ) {
+      allFiles.forEach { fileName ->
+        val isActive = fileName == activeFile
+        val isPartFile = fileName != score.mainFileName
+        Box {
           AssistChip(
-            onClick = { selectedFileTab = fileName },
+            onClick = {
+              if (isActive && isPartFile) {
+                partMenuForPath = fileName
+              } else {
+                selectedFileTab = fileName
+              }
+            },
             label = {
               Text(
-                text = if (fileName == activeFile) "● $fileName" else fileName,
+                text = when {
+                  isActive && isPartFile -> "● $fileName ▾"
+                  isActive -> "● $fileName"
+                  else -> fileName
+                },
                 fontFamily = FontFamily.Monospace,
               )
             },
             modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
           )
+          if (isPartFile) {
+            DropdownMenu(
+              expanded = partMenuForPath == fileName,
+              onDismissRequest = { partMenuForPath = null },
+            ) {
+              DropdownMenuItem(
+                text = { Text("Rename Part…") },
+                onClick = {
+                  partMenuForPath = null
+                  partToRename = fileName
+                },
+              )
+              DropdownMenuItem(
+                text = { Text("Delete Part…", color = MaterialTheme.colorScheme.error) },
+                onClick = {
+                  partMenuForPath = null
+                  partToDelete = fileName
+                },
+              )
+            }
+          }
         }
       }
+
+      AssistChip(
+        onClick = { showAddPartDialog = true },
+        label = { Text("+ Part") },
+        modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
+      )
     }
 
     // Status & cursor bar
@@ -324,6 +558,8 @@ fun WorkspaceEditorMainPane(
         onTextChange = { text -> onSourceChange(activeFile, text) },
         onCursorChange = onCursorChange,
         onJumpConsumed = onJumpConsumed,
+        autoIndentEnabled = autoIndentEnabled,
+        autoClosePairsEnabled = autoClosePairsEnabled,
         modifier = Modifier
           .weight(1f)
           .fillMaxWidth(),

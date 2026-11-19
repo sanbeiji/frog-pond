@@ -80,8 +80,11 @@ import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.mediaQuery
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Devices
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.UiMediaScope
@@ -89,6 +92,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation3.runtime.NavKey
+import com.frogpond.editor.FrogPondFeatureFlags
 import com.frogpond.editor.R
 import com.frogpond.editor.ScoreDetailKey
 import com.frogpond.editor.data.DefaultDataRepository
@@ -118,6 +122,9 @@ fun MainScreen(
   modifier: Modifier = Modifier,
   onOpenWorkspace: (String) -> Unit = {},
   onCreateFromTemplate: (ScoreTemplate) -> Unit = {},
+  onRenameScore: (ScoreProject) -> Unit = {},
+  onDuplicateScore: (ScoreProject) -> Unit = {},
+  onDeleteScore: (ScoreProject) -> Unit = {},
   viewModel: MainScreenViewModel = viewModel { MainScreenViewModel(DefaultDataRepository()) },
 ) {
   val scores by viewModel.scores.collectAsStateWithLifecycle()
@@ -127,6 +134,9 @@ fun MainScreen(
     onSelectScoreDetail = { scoreId -> onItemClick(ScoreDetailKey(scoreId)) },
     onOpenWorkspace = onOpenWorkspace,
     onCreateFromTemplate = onCreateFromTemplate,
+    onRenameScore = onRenameScore,
+    onDuplicateScore = onDuplicateScore,
+    onDeleteScore = onDeleteScore,
     modifier = modifier,
   )
 }
@@ -143,6 +153,9 @@ internal fun ScoreLibraryListPane(
   onSelectScoreDetail: (String) -> Unit,
   onOpenWorkspace: (String) -> Unit,
   onCreateFromTemplate: (ScoreTemplate) -> Unit,
+  onRenameScore: (ScoreProject) -> Unit = {},
+  onDuplicateScore: (ScoreProject) -> Unit = {},
+  onDeleteScore: (ScoreProject) -> Unit = {},
   modifier: Modifier = Modifier,
 ) {
   val scrollBehavior = TopAppBarDefaults.enterAlwaysScrollBehavior()
@@ -250,6 +263,7 @@ internal fun ScoreLibraryListPane(
       }
 
       items(scores, key = { it.id }) { score ->
+        var cardMenuExpanded by remember(score.id) { mutableStateOf(false) }
         Card(
           modifier = Modifier
             .fillMaxWidth()
@@ -272,16 +286,59 @@ internal fun ScoreLibraryListPane(
                 text = score.title,
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
               )
-              Text(
-                text = if (score.isSyncedToGitHub) "GitHub ✓" else "Local changes",
-                style = MaterialTheme.typography.labelSmall,
-                color = if (score.isSyncedToGitHub) {
-                  MaterialTheme.colorScheme.primary
-                } else {
-                  MaterialTheme.colorScheme.tertiary
-                },
-              )
+              if (FrogPondFeatureFlags.enableCloudSync) {
+                Text(
+                  text = if (score.isSyncedToGitHub) "GitHub ✓" else "Local changes",
+                  style = MaterialTheme.typography.labelSmall,
+                  color = if (score.isSyncedToGitHub) {
+                    MaterialTheme.colorScheme.primary
+                  } else {
+                    MaterialTheme.colorScheme.tertiary
+                  },
+                )
+              }
+              Box {
+                OutlinedButton(
+                  onClick = { cardMenuExpanded = true },
+                  contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                  modifier = Modifier
+                    .height(28.dp)
+                    .semantics { contentDescription = "Actions for ${score.title}" }
+                    .pointerHoverIcon(PointerIcon.Hand),
+                ) {
+                  Text("⋮", style = MaterialTheme.typography.labelMedium)
+                }
+                DropdownMenu(
+                  expanded = cardMenuExpanded,
+                  onDismissRequest = { cardMenuExpanded = false },
+                ) {
+                  DropdownMenuItem(
+                    text = { Text("Rename…") },
+                    onClick = {
+                      cardMenuExpanded = false
+                      onRenameScore(score)
+                    },
+                  )
+                  DropdownMenuItem(
+                    text = { Text("Duplicate") },
+                    onClick = {
+                      cardMenuExpanded = false
+                      onDuplicateScore(score)
+                    },
+                  )
+                  DropdownMenuItem(
+                    text = { Text("Delete…", color = MaterialTheme.colorScheme.error) },
+                    onClick = {
+                      cardMenuExpanded = false
+                      onDeleteScore(score)
+                    },
+                  )
+                }
+              }
             }
             Text(
               text = "FrogPondScores/${score.slug}/${score.mainFileName}",
@@ -289,10 +346,17 @@ internal fun ScoreLibraryListPane(
               fontFamily = FontFamily.Monospace,
             )
             Text(
-              text = if (score.lastCompiledEpochMs == 0L) {
-                "${score.template.displayName} • Not compiled yet"
-              } else {
-                "${score.template.displayName} • Compiled in ${score.lastCompileDurationMs} ms"
+              text = buildString {
+                append(score.template.displayName)
+                if (score.partFiles.isNotEmpty()) {
+                  val count = score.partFiles.size
+                  append(" • $count ${if (count == 1) "part" else "parts"}")
+                }
+                if (score.lastCompiledEpochMs == 0L) {
+                  append(" • Not compiled yet")
+                } else {
+                  append(" • Compiled in ${score.lastCompileDurationMs} ms")
+                }
               },
               style = MaterialTheme.typography.bodySmall,
             )
@@ -354,12 +418,16 @@ fun EmptyScoreDetailPlaceholder(
   }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ScoreOverviewDetailPane(
   score: ScoreProject,
   isOnline: Boolean,
   onOpenInWorkspace: () -> Unit,
   onCommitToGitHub: () -> Unit,
+  onRenameScore: () -> Unit = {},
+  onDuplicateScore: () -> Unit = {},
+  onDeleteScore: () -> Unit = {},
   modifier: Modifier = Modifier,
 ) {
   val scrollState = rememberScrollState()
@@ -376,7 +444,7 @@ fun ScoreOverviewDetailPane(
       fontWeight = FontWeight.Bold,
     )
     Text(
-      text = "Template: ${score.template.displayName} (${score.template.instrumentationSummary})",
+      text = "Composer: ${score.composer} • Template: ${score.template.displayName}",
       style = MaterialTheme.typography.bodyMedium,
     )
     OutlinedCard(modifier = Modifier.fillMaxWidth()) {
@@ -385,13 +453,13 @@ fun ScoreOverviewDetailPane(
         verticalArrangement = Arrangement.spacedBy(4.dp),
       ) {
         Text(
-          text = "Repository Layout (FrogPondScores/${score.slug}/)",
+          text = "Local Project Folder (FrogPondScores/${score.slug}/)",
           style = MaterialTheme.typography.labelLarge,
           fontWeight = FontWeight.SemiBold,
         )
         Text("├── ${score.mainFileName} (main entry point)", fontFamily = FontFamily.Monospace)
         if (score.partFiles.isNotEmpty()) {
-          score.partFiles.keys.forEach { partPath ->
+          score.partFiles.keys.sorted().forEach { partPath ->
             Text("├── $partPath (via \\include)", fontFamily = FontFamily.Monospace)
           }
         }
@@ -399,7 +467,14 @@ fun ScoreOverviewDetailPane(
         Text("└── ${score.slug}.midi (MIDI synthesis output)", fontFamily = FontFamily.Monospace)
       }
     }
-    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+    FlexBox(
+      config = {
+        wrap(FlexWrap.Wrap)
+        alignItems(FlexAlignItems.Center)
+        gap(8.dp)
+      },
+      modifier = Modifier.fillMaxWidth(),
+    ) {
       Button(
         onClick = onOpenInWorkspace,
         modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
@@ -407,21 +482,41 @@ fun ScoreOverviewDetailPane(
         Text("Edit & Preview Score")
       }
       OutlinedButton(
-        onClick = onCommitToGitHub,
-        enabled = isOnline,
-        modifier = Modifier.pointerHoverIcon(
-          if (isOnline) PointerIcon.Hand else PointerIcon.Default,
-        ),
+        onClick = onRenameScore,
+        modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
       ) {
-        Text(
-          if (!isOnline) {
-            "GitHub Sync (Offline)"
-          } else if (score.isSyncedToGitHub) {
-            "Synced (${score.lastGitHubCommitSha})"
-          } else {
-            "Commit to FrogPondScores"
-          },
-        )
+        Text("Rename")
+      }
+      OutlinedButton(
+        onClick = onDuplicateScore,
+        modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
+      ) {
+        Text("Duplicate")
+      }
+      OutlinedButton(
+        onClick = onDeleteScore,
+        modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
+      ) {
+        Text("Delete", color = MaterialTheme.colorScheme.error)
+      }
+      if (FrogPondFeatureFlags.enableCloudSync) {
+        OutlinedButton(
+          onClick = onCommitToGitHub,
+          enabled = isOnline,
+          modifier = Modifier.pointerHoverIcon(
+            if (isOnline) PointerIcon.Hand else PointerIcon.Default,
+          ),
+        ) {
+          Text(
+            if (!isOnline) {
+              "GitHub Sync (Offline)"
+            } else if (score.isSyncedToGitHub) {
+              "Synced (${score.lastGitHubCommitSha})"
+            } else {
+              "Commit to FrogPondScores"
+            },
+          )
+        }
       }
     }
     HorizontalDivider()
@@ -703,14 +798,16 @@ fun SheetMusicPreviewSupportingPane(
           fontFamily = FontFamily.Monospace,
         )
 
-        FilledTonalButton(
-          onClick = onOpenAiAssistant,
-          contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-          modifier = Modifier
-            .height(36.dp)
-            .pointerHoverIcon(PointerIcon.Hand),
-        ) {
-          Text("✨ AI", style = MaterialTheme.typography.labelMedium)
+        if (FrogPondFeatureFlags.enableAiAssistant) {
+          FilledTonalButton(
+            onClick = onOpenAiAssistant,
+            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+            modifier = Modifier
+              .height(36.dp)
+              .pointerHoverIcon(PointerIcon.Hand),
+          ) {
+            Text("✨ AI", style = MaterialTheme.typography.labelMedium)
+          }
         }
       }
     }
@@ -944,6 +1041,12 @@ fun SettingsPane(
   onGeminiConfiguredToggle: (Boolean) -> Unit,
   gitHubConnected: Boolean,
   onGitHubConnectedToggle: (Boolean) -> Unit,
+  autoIndentEnabled: Boolean = true,
+  onAutoIndentToggle: (Boolean) -> Unit = {},
+  autoClosePairsEnabled: Boolean = true,
+  onAutoClosePairsToggle: (Boolean) -> Unit = {},
+  scoresRootPath: String? = null,
+  onRefreshScoresFromDisk: () -> Unit = {},
   modifier: Modifier = Modifier,
 ) {
   var geminiKeyInput by rememberSaveable { mutableStateOf("AIzaSy••••••••••••••") }
@@ -958,7 +1061,7 @@ fun SettingsPane(
     verticalArrangement = Arrangement.spacedBy(16.dp),
   ) {
     Text(
-      text = "FrogPond Settings & Guardrails",
+      text = "FrogPond Local Studio Settings",
       style = MaterialTheme.typography.headlineSmall,
       fontWeight = FontWeight.Bold,
     )
@@ -966,23 +1069,45 @@ fun SettingsPane(
     OutlinedCard(modifier = Modifier.fillMaxWidth()) {
       Column(
         modifier = Modifier.padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
       ) {
+        Text("LilyPond Code Editor", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
         Row(
           modifier = Modifier.fillMaxWidth(),
           horizontalArrangement = Arrangement.SpaceBetween,
           verticalAlignment = Alignment.CenterVertically,
         ) {
-          Column {
-            Text("Network Connectivity Simulation", fontWeight = FontWeight.SemiBold)
+          Column(modifier = Modifier.weight(1f)) {
+            Text("Smart Auto-Indent on Enter", fontWeight = FontWeight.Medium)
             Text(
-              "Offline mode disables Gemini AI & GitHub Sync while preserving 100% local compile & MIDI parity.",
+              "Preserves leading indentation, indents after { and <<, and expands {|} / <<|>> blocks.",
               style = MaterialTheme.typography.bodySmall,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
           }
           Switch(
-            checked = isOnline,
-            onCheckedChange = onOnlineToggle,
+            checked = autoIndentEnabled,
+            onCheckedChange = onAutoIndentToggle,
+            modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
+          )
+        }
+        HorizontalDivider()
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.SpaceBetween,
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          Column(modifier = Modifier.weight(1f)) {
+            Text("Auto-Close Pairs ({ }, < >, << >>, \" \")", fontWeight = FontWeight.Medium)
+            Text(
+              "Automatically closes brackets, chords, simultaneous staves, and quotes without interfering with \\< hairpins.",
+              style = MaterialTheme.typography.bodySmall,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+          }
+          Switch(
+            checked = autoClosePairsEnabled,
+            onCheckedChange = onAutoClosePairsToggle,
             modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
           )
         }
@@ -994,52 +1119,128 @@ fun SettingsPane(
         modifier = Modifier.padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
       ) {
-        Row(
-          modifier = Modifier.fillMaxWidth(),
-          horizontalArrangement = Arrangement.SpaceBetween,
-          verticalAlignment = Alignment.CenterVertically,
-        ) {
-          Text("Gemini API Integration (Optional BYOK)", fontWeight = FontWeight.SemiBold)
-          Switch(
-            checked = geminiConfigured,
-            onCheckedChange = onGeminiConfiguredToggle,
-            modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
-          )
-        }
-        OutlinedTextField(
-          value = geminiKeyInput,
-          onValueChange = { geminiKeyInput = it },
-          enabled = geminiConfigured,
-          label = { Text("Gemini API Key (Encrypted in Android Keystore)") },
-          modifier = Modifier.fillMaxWidth(),
+        Text("Local Storage & System Files App", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+        Text(
+          text = scoresRootPath ?: "filesDir/FrogPondScores",
+          style = MaterialTheme.typography.bodySmall,
+          fontFamily = FontFamily.Monospace,
         )
+        Text(
+          text = "Your FrogPondScores library is exposed directly inside the Android & Googlebook Files app via DocumentsProvider so you can browse, back up, or edit .ly files externally while keeping fast native compilation.",
+          style = MaterialTheme.typography.bodySmall,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        OutlinedButton(
+          onClick = onRefreshScoresFromDisk,
+          modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
+        ) {
+          Text("Refresh Scores from Disk")
+        }
       }
     }
 
     OutlinedCard(modifier = Modifier.fillMaxWidth()) {
       Column(
         modifier = Modifier.padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
       ) {
-        Row(
-          modifier = Modifier.fillMaxWidth(),
-          horizontalArrangement = Arrangement.SpaceBetween,
-          verticalAlignment = Alignment.CenterVertically,
+        Text("Native Engraving Engine (100% Offline)", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+        Text(
+          text = "GNU LilyPond 2.24.4 (-dbackend=cairo) • GNU Guile 3.0.11 • Cairo 1.18.4 • Emmentaler fonts",
+          style = MaterialTheme.typography.bodySmall,
+          fontFamily = FontFamily.Monospace,
+        )
+        Text(
+          text = "Each compilation runs in an isolated child process (0 MB idle RAM, 15 s runaway timeout). Auto-save writes atomically after 1,000 ms and on window pause.",
+          style = MaterialTheme.typography.bodySmall,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+      }
+    }
+
+    if (FrogPondFeatureFlags.enableAiAssistant || FrogPondFeatureFlags.enableCloudSync) {
+      OutlinedCard(modifier = Modifier.fillMaxWidth()) {
+        Column(
+          modifier = Modifier.padding(16.dp),
+          verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-          Text("GitHub Cloud Sync (OAuth Device Flow)", fontWeight = FontWeight.SemiBold)
-          Switch(
-            checked = gitHubConnected,
-            onCheckedChange = onGitHubConnectedToggle,
-            modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
+            Column(modifier = Modifier.weight(1f)) {
+              Text("Network Connectivity Simulation", fontWeight = FontWeight.SemiBold)
+              Text(
+                "Offline mode disables cloud features while preserving 100% local compile & MIDI parity.",
+                style = MaterialTheme.typography.bodySmall,
+              )
+            }
+            Switch(
+              checked = isOnline,
+              onCheckedChange = onOnlineToggle,
+              modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
+            )
+          }
+        }
+      }
+    }
+
+    if (FrogPondFeatureFlags.enableAiAssistant) {
+      OutlinedCard(modifier = Modifier.fillMaxWidth()) {
+        Column(
+          modifier = Modifier.padding(16.dp),
+          verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
+            Text("Gemini API Integration (Optional BYOK)", fontWeight = FontWeight.SemiBold)
+            Switch(
+              checked = geminiConfigured,
+              onCheckedChange = onGeminiConfiguredToggle,
+              modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
+            )
+          }
+          OutlinedTextField(
+            value = geminiKeyInput,
+            onValueChange = { geminiKeyInput = it },
+            enabled = geminiConfigured,
+            label = { Text("Gemini API Key (Encrypted in Android Keystore)") },
+            modifier = Modifier.fillMaxWidth(),
           )
         }
-        OutlinedTextField(
-          value = githubRepoName,
-          onValueChange = { githubRepoName = it },
-          enabled = gitHubConnected,
-          label = { Text("Target GitHub Repository (commits to main)") },
-          modifier = Modifier.fillMaxWidth(),
-        )
+      }
+    }
+
+    if (FrogPondFeatureFlags.enableCloudSync) {
+      OutlinedCard(modifier = Modifier.fillMaxWidth()) {
+        Column(
+          modifier = Modifier.padding(16.dp),
+          verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
+            Text("GitHub Cloud Sync (OAuth Device Flow)", fontWeight = FontWeight.SemiBold)
+            Switch(
+              checked = gitHubConnected,
+              onCheckedChange = onGitHubConnectedToggle,
+              modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
+            )
+          }
+          OutlinedTextField(
+            value = githubRepoName,
+            onValueChange = { githubRepoName = it },
+            enabled = gitHubConnected,
+            label = { Text("Target GitHub Repository (commits to main)") },
+            modifier = Modifier.fillMaxWidth(),
+          )
+        }
       }
     }
   }

@@ -41,6 +41,9 @@ class MainScreenViewModel(
 ) : ViewModel() {
   val scores: StateFlow<List<ScoreProject>> = dataRepository.scores
 
+  val scoresRootPath: String?
+    get() = dataRepository.scoresRootPath
+
   private val _saveStatus = MutableStateFlow<SaveStatus>(SaveStatus.Idle)
   val saveStatus: StateFlow<SaveStatus> = _saveStatus.asStateFlow()
 
@@ -49,10 +52,141 @@ class MainScreenViewModel(
   private val saveJobs = HashMap<String, Job>()
   private val dirtyScoreIds = LinkedHashSet<String>()
 
-  fun createFromTemplate(template: ScoreTemplate, customTitle: String? = null): ScoreProject {
-    val created = dataRepository.createScoreFromTemplate(template, customTitle)
+  fun createFromTemplate(
+    template: ScoreTemplate,
+    customTitle: String? = null,
+    customComposer: String? = null,
+  ): ScoreProject {
+    val created = dataRepository.createScoreFromTemplate(template, customTitle, customComposer)
     markDirtyAndSchedule(created.id, analyze = false)
     return created
+  }
+
+  /** Atomically renames a score's title, composer, folder, and main `.ly` filename. */
+  fun renameScore(
+    scoreId: String,
+    newTitle: String,
+    newComposer: String? = null,
+    onResult: (Result<ScoreProject>) -> Unit = {},
+  ) {
+    saveJobs.remove(scoreId)?.cancel()
+    dirtyScoreIds -= scoreId
+    viewModelScope.launch {
+      val result = withContext(ioDispatcher) {
+        dataRepository.renameScore(scoreId, newTitle, newComposer)
+      }
+      if (result.isSuccess) {
+        _saveStatus.value = if (dirtyScoreIds.isEmpty()) SaveStatus.Saved(clock()) else SaveStatus.Unsaved
+      }
+      onResult(result)
+    }
+  }
+
+  /** Duplicates an existing score and all its `parts/<name>.ly` files into a new project folder. */
+  fun duplicateScore(
+    scoreId: String,
+    customTitle: String? = null,
+    onResult: (Result<ScoreProject>) -> Unit = {},
+  ) {
+    viewModelScope.launch {
+      val result = withContext(ioDispatcher) {
+        dataRepository.duplicateScore(scoreId, customTitle)
+      }
+      if (result.isSuccess) {
+        _saveStatus.value = if (dirtyScoreIds.isEmpty()) SaveStatus.Saved(clock()) else SaveStatus.Unsaved
+      }
+      onResult(result)
+    }
+  }
+
+  /** Permanently deletes a score from disk and memory, cancelling any pending debounce jobs. */
+  fun deleteScore(
+    scoreId: String,
+    onResult: (Result<Unit>) -> Unit = {},
+  ) {
+    analysisJobs.remove(scoreId)?.cancel()
+    saveJobs.remove(scoreId)?.cancel()
+    dirtyScoreIds -= scoreId
+    viewModelScope.launch {
+      val result = withContext(ioDispatcher) {
+        dataRepository.deleteScore(scoreId)
+      }
+      if (result.isSuccess && dirtyScoreIds.isEmpty()) {
+        _saveStatus.value = SaveStatus.Idle
+      }
+      onResult(result)
+    }
+  }
+
+  /** Creates a new `parts/<name>.ly` file and optionally inserts an `\include` directive. */
+  fun addPartFile(
+    scoreId: String,
+    partNameInput: String,
+    insertIncludeInMain: Boolean = true,
+    onResult: (Result<Pair<ScoreProject, String>>) -> Unit = {},
+  ) {
+    saveJobs.remove(scoreId)?.cancel()
+    dirtyScoreIds -= scoreId
+    viewModelScope.launch {
+      val result = withContext(ioDispatcher) {
+        dataRepository.addPartFile(scoreId, partNameInput, insertIncludeInMain)
+      }
+      if (result.isSuccess) {
+        _saveStatus.value = if (dirtyScoreIds.isEmpty()) SaveStatus.Saved(clock()) else SaveStatus.Unsaved
+      }
+      onResult(result)
+    }
+  }
+
+  /** Renames an existing `parts/<old>.ly` file and updates `\include` directives across the score. */
+  fun renamePartFile(
+    scoreId: String,
+    oldPartPath: String,
+    newPartNameInput: String,
+    onResult: (Result<Pair<ScoreProject, String>>) -> Unit = {},
+  ) {
+    saveJobs.remove(scoreId)?.cancel()
+    dirtyScoreIds -= scoreId
+    viewModelScope.launch {
+      val result = withContext(ioDispatcher) {
+        dataRepository.renamePartFile(scoreId, oldPartPath, newPartNameInput)
+      }
+      if (result.isSuccess) {
+        _saveStatus.value = if (dirtyScoreIds.isEmpty()) SaveStatus.Saved(clock()) else SaveStatus.Unsaved
+      }
+      onResult(result)
+    }
+  }
+
+  /** Deletes a `parts/<name>.ly` file and optionally removes its `\include` line from the main file. */
+  fun deletePartFile(
+    scoreId: String,
+    partPath: String,
+    removeIncludeFromMain: Boolean = true,
+    onResult: (Result<ScoreProject>) -> Unit = {},
+  ) {
+    saveJobs.remove(scoreId)?.cancel()
+    dirtyScoreIds -= scoreId
+    viewModelScope.launch {
+      val result = withContext(ioDispatcher) {
+        dataRepository.deletePartFile(scoreId, partPath, removeIncludeFromMain)
+      }
+      if (result.isSuccess) {
+        _saveStatus.value = if (dirtyScoreIds.isEmpty()) SaveStatus.Saved(clock()) else SaveStatus.Unsaved
+      }
+      onResult(result)
+    }
+  }
+
+  /** Reloads scores from local storage without overwriting scores that have unsaved keystrokes. */
+  fun reloadFromStorage(onCompleted: () -> Unit = {}) {
+    val dirtySnapshot = dirtyScoreIds.toSet()
+    viewModelScope.launch {
+      withContext(ioDispatcher) {
+        dataRepository.reloadFromStorage(skipScoreIds = dirtySnapshot)
+      }
+      onCompleted()
+    }
   }
 
   /** User typing: cheap immediate text update, then debounced analysis and auto-save. */

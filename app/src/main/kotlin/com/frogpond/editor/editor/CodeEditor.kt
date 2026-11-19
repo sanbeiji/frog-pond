@@ -1,6 +1,7 @@
 package com.frogpond.editor.editor
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
@@ -101,12 +102,28 @@ val LILYPOND_QUICK_SYMBOLS = listOf(
  * asynchronous repository updates; the repository only hears about edits via [LilyPondCodeEditor]'s
  * `onTextChange`.
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Stable
 class CodeEditorState(initialText: String) {
   val textFieldState = TextFieldState(initialText, TextRange.Zero)
 
   val text: String get() = textFieldState.text.toString()
   val selection: TextRange get() = textFieldState.selection
+
+  val canUndo: Boolean get() = textFieldState.undoState.canUndo
+  val canRedo: Boolean get() = textFieldState.undoState.canRedo
+
+  fun undo() {
+    if (textFieldState.undoState.canUndo) {
+      textFieldState.undoState.undo()
+    }
+  }
+
+  fun redo() {
+    if (textFieldState.undoState.canRedo) {
+      textFieldState.undoState.redo()
+    }
+  }
 
   /** Selects `[start, end)`; with one argument it just places the caret. */
   fun select(start: Int, end: Int = start) {
@@ -284,11 +301,19 @@ fun LilyPondCodeEditor(
   onTextChange: (String) -> Unit,
   onCursorChange: (line: Int, column: Int) -> Unit,
   onJumpConsumed: (nonce: Int) -> Unit,
+  autoIndentEnabled: Boolean = true,
+  autoClosePairsEnabled: Boolean = true,
   modifier: Modifier = Modifier,
 ) {
   val palette = rememberSyntaxPalette()
   val fileDiagnostics = remember(diagnostics, fileName) { diagnostics.filter { it.fileName == fileName } }
   val transformation = remember(palette, fileDiagnostics) { LilyPondOutputTransformation(palette, fileDiagnostics) }
+  val inputTransformation = remember(autoIndentEnabled, autoClosePairsEnabled) {
+    LilyPondInputTransformation(
+      autoIndentEnabled = autoIndentEnabled,
+      autoClosePairsEnabled = autoClosePairsEnabled,
+    )
+  }
   val diagnosticLines = remember(fileDiagnostics) {
     buildMap<Int, Boolean> {
       fileDiagnostics.forEach { put(it.line, (get(it.line) ?: false) || it.isError) }
@@ -399,6 +424,7 @@ fun LilyPondCodeEditor(
         state = state.textFieldState,
         textStyle = textStyle,
         cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+        inputTransformation = inputTransformation,
         outputTransformation = transformation,
         onTextLayout = { getLayout -> layout = getLayout() },
         keyboardOptions = KeyboardOptions(

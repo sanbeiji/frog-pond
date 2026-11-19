@@ -74,9 +74,22 @@ Musicians, composers, and arrangers lack a modern, offline-capable LilyPond shee
 3. **Export Pipeline:**
    - Provide Android `StorageAccessFramework` (`CreateDocument`) and Share Sheet (`FileProvider`) actions to export clean PDFs (compiled with `-dno-point-and-click`) and `.midi` files.
 
-### Phase 5: Self-Correcting AI Composition Assistant (`:feature-ai` module)
+### MVP Completion: Local-First LilyPond Studio (See [`2026-11-19-mvp-local-studio-plan.md`](2026-11-19-mvp-local-studio-plan.md))
+1. **Focused Local-First Surface:**
+   - Gate Post-MVP AI and Cloud Sync controls behind `FrogPondFeatureFlags` so the MVP UI focuses purely on offline local authoring, engraving, playback, and file management.
+2. **Project Naming, Lifecycle & Multi-File Parts:**
+   - Prompt for **Title** and optional **Composer** on score creation with a live `FrogPondScores/<slug>/<slug>.ly` preview and automatic `\header` injection; support atomic **Rename**, **Duplicate**, and **Delete** score operations; and manage `parts/*.ly` tabs (**Add**, **Rename**, **Delete**) with `\include` updates.
+3. **Core Editor Polish & Android `DocumentsProvider`:**
+   - Add **Undo / Redo** (`TextFieldState.undoState` + `Ctrl+Z` / `Ctrl+Shift+Z`), smart **auto-indent on `Enter`**, and **auto-closing pairs** (`{ }`, `< >`, `<< >>`, `" "`).
+   - Expose `filesDir/FrogPondScores/` directly to the Android / Googlebook **Files** app via a custom `DocumentsProvider` while preserving fast POSIX file paths for native `liblilypond.so` builds.
+
+---
+
+## Post-MVP Roadmap
+
+### Post-MVP Phase 2: Self-Correcting AI Composition Assistant (`:feature-ai` module)
 1. **BYOK Provider Architecture (`AiComposerService`):**
-   - Implement an extensible `AiComposerService` interface with a default **Gemini API** implementation (`com.google.ai.client.generativeai` / REST client) configured via an optional API key in Settings (stored in Jetpack DataStore, encrypted with an Android Keystore key).
+   - Implement an extensible `AiComposerService` interface with a default **Gemini API** implementation configured via an optional API key in Settings (stored in Jetpack DataStore, encrypted with an Android Keystore key).
    - Observe network state via `ConnectivityManager` to automatically disable/grey out AI actions when offline.
 2. **Three Core Composition Modes:**
    - **Range / Selection Transform:** Sends the full score for musical context (key, time signature, `\relative` base octave) along with the target line numbers (e.g., *"Harmonize lines 32–34 up a third"*) and replaces only the target span.
@@ -87,21 +100,13 @@ Musicians, composers, and arrangers lack a modern, offline-capable LilyPond shee
    - If compilation fails or produces bar-check warnings, automatically send the compiler `stderr` diagnostics back to Gemini (up to 3 retries) to self-correct syntax and rhythm errors.
    - Once verified, present an inline **Diff View (Accept / Reject)** in the editor and load the candidate `.pdf` and `.midi` into the preview pane so the user can visually inspect and listen to the AI changes before accepting.
 
-### Phase 6: GitHub Cloud Sync (`FrogPondScores` — `:feature-github` module)
-1. **Authentication (OAuth Device Flow + PAT Fallback):**
-   - Implement **GitHub OAuth Device Flow** (`POST https://github.com/login/device/code` -> auto-copy 8-character user code -> open Chrome Custom Tab to `https://github.com/login/device` -> poll for access token) for a zero-backend, friction-free login experience, plus an optional Personal Access Token (PAT) input in Settings.
-2. **Repository Provisioning & Atomic Commits:**
-   - Check for `FrogPondScores` on the authenticated user's GitHub account; if missing, offer one-tap creation (`POST /user/repos`).
-   - When the user triggers **"Commit to GitHub"**, upload blobs for `<score-slug>/<score-slug>.ly`, any `parts/*.ly` files, `<score-slug>.pdf`, and `<score-slug>.midi`, create a Git Tree (`POST /repos/{owner}/FrogPondScores/git/trees`), create a commit (`POST /git/commits`), and fast-forward `refs/heads/main` in a single atomic operation.
-   - Support listing and pulling existing score folders from `FrogPondScores` onto a new device.
+### Post-MVP Phase 3: `ABI=x86_64` NDK Rollout (Intel/AMD Googlebooks & `x86_64` Emulators)
+1. **Multi-ABI Native Packaging:**
+   - ARM-based Googlebooks, Android tablets, foldables, and phones already run natively on the completed `arm64-v8a` GNU LilyPond 2.24.4 build.
+   - Run the existing GitHub Actions cross-compilation pipeline (`scripts/lilypond-android/`, `stage=lilypond`, `abi=x86_64`) to package `jniLibs/x86_64/liblilypond.so` for **Intel/AMD** Googlebooks/Chromebooks and `x86_64` Android Studio emulators.
 
-
----
-
-## Backlog (Unscheduled)
-
-Items raised during testing that are deliberately not in a phase yet. Pull them into a phase when scheduling.
-
-- **Rename a score (best done alongside Phase 6).** Renaming must update, together: the score folder (`FrogPondScores/<slug>/`), the main `<slug>.ly` file name, the generated `<slug>.pdf` / `<slug>.midi`, `project.json` (`mainFileName`; `id` stays stable), and any `\include` paths in parts that name the main file. Reject slugs that collide with an existing score. Once GitHub sync exists, a rename must be committed as a delete of the old path plus an add of the new one in the same Git Trees commit so history is not orphaned. Touch points: `ScoreStorage`, `DefaultDataRepository`, the Library/Workspace UI.
-- **Auto-close brackets as you type.** Phase 3 listed auto-matching braces; only the Quick-Symbol pairs (`{`, `<`, `<<`, wrap-selection) exist so far.
-- **Beaming and richer engraving in the preview** (beams, slurs, ties, dynamics, key signatures, chords) come for free with the upstream LilyPond build; do not add them to the stand-in `lilypond_cairo_driver.cpp`.
+### Post-MVP Phase 4: Off-Device Storage, Cloud Sync & Sharing (Socratic Design + Implementation)
+1. **Socratic Architecture Session (`socratic` skill):**
+   - Conduct a dedicated Socratic exploration using the `socratic` skill to rethink how users move scores off-device, synchronize across devices, back up work, and collaborate/share scores—evaluating provider-agnostic models (e.g., cloud-backed folders, portable project bundles, share links, WebDAV/Drive/SAF sync) alongside Git/GitHub rather than coupling exclusively to GitHub upfront.
+2. **GitHub Integration Candidate (`FrogPondScores`):**
+   - Keep GitHub (OAuth Device Flow / PAT + atomic Git Trees commits for `<slug>.ly`, `parts/*.ly`, `.pdf`, `.midi`, and atomic rename delete+add commits) as a first-class option within the broader Post-MVP Phase 4 cloud & sharing architecture.
