@@ -1,5 +1,6 @@
 package com.frogpond.editor.ui.main
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -11,6 +12,7 @@ import androidx.compose.foundation.layout.FlexBox
 import androidx.compose.foundation.layout.FlexWrap
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -111,9 +113,12 @@ fun WorkspaceEditorMainPane(
   onDeletePartFile: (partPath: String, removeInclude: Boolean, onDeleted: () -> Unit) -> Unit = { _, _, _ -> },
   autoIndentEnabled: Boolean = true,
   autoClosePairsEnabled: Boolean = true,
+  isCompactScreen: Boolean = false,
+  isImeVisible: Boolean = false,
   modifier: Modifier = Modifier,
 ) {
   val hasPhysicalKeyboard = mediaQuery { keyboardKind == UiMediaScope.KeyboardKind.Physical }
+  val isCompactTyping = isCompactScreen && isImeVisible
   var forceShowTouchToolbar by rememberSaveable { mutableStateOf(false) }
   var selectedFileTab by rememberSaveable(score.id) { mutableStateOf(score.mainFileName) }
   val symbolToolbarScrollState = rememberScrollState()
@@ -204,7 +209,12 @@ fun WorkspaceEditorMainPane(
       .fillMaxSize()
       .statusBarsPadding()
       .imePadding()
-      .padding(12.dp)
+      .padding(
+        start = if (isCompactTyping) 8.dp else 12.dp,
+        end = if (isCompactTyping) 8.dp else 12.dp,
+        top = if (isCompactTyping) 4.dp else 12.dp,
+        bottom = if (isImeVisible) 2.dp else 12.dp,
+      )
       .onPreviewKeyEvent { event ->
         if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
         when {
@@ -230,13 +240,13 @@ fun WorkspaceEditorMainPane(
           else -> false
         }
       },
-    verticalArrangement = Arrangement.spacedBy(8.dp),
+    verticalArrangement = Arrangement.spacedBy(if (isCompactTyping) 4.dp else 8.dp),
   ) {
     FlexBox(
       config = {
         wrap(FlexWrap.Wrap)
         alignItems(FlexAlignItems.Center)
-        gap(8.dp)
+        gap(if (isCompactTyping) 4.dp else 8.dp)
       },
       modifier = Modifier.fillMaxWidth(),
     ) {
@@ -246,8 +256,8 @@ fun WorkspaceEditorMainPane(
         modifier = Modifier.flex { grow(1f) },
       ) {
         Text(
-          text = "${score.title} (${score.mainFileName})",
-          style = MaterialTheme.typography.titleMedium,
+          text = if (isCompactTyping) score.title else "${score.title} (${score.mainFileName})",
+          style = if (isCompactTyping) MaterialTheme.typography.titleSmall else MaterialTheme.typography.titleMedium,
           fontWeight = FontWeight.Bold,
           maxLines = 1,
           overflow = TextOverflow.Ellipsis,
@@ -256,8 +266,10 @@ fun WorkspaceEditorMainPane(
         Box {
           OutlinedButton(
             onClick = { scoreMenuExpanded = true },
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
             contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
             modifier = Modifier
+              .defaultMinSize(minWidth = 32.dp, minHeight = 28.dp)
               .height(28.dp)
               .semantics { contentDescription = "Score project actions" }
               .pointerHoverIcon(PointerIcon.Hand),
@@ -298,6 +310,16 @@ fun WorkspaceEditorMainPane(
         horizontalArrangement = Arrangement.spacedBy(4.dp),
         verticalAlignment = Alignment.CenterVertically,
       ) {
+        val historyBorderColor = if (editorState.canUndo) {
+          MaterialTheme.colorScheme.outline
+        } else {
+          MaterialTheme.colorScheme.outlineVariant
+        }
+        val redoBorderColor = if (editorState.canRedo) {
+          MaterialTheme.colorScheme.outline
+        } else {
+          MaterialTheme.colorScheme.outlineVariant
+        }
         TooltipBox(
           positionProvider = TooltipDefaults.rememberTooltipPositionProvider(
             positioning = TooltipAnchorPosition.Above,
@@ -308,13 +330,23 @@ fun WorkspaceEditorMainPane(
           OutlinedButton(
             onClick = { editorState.undo() },
             enabled = editorState.canUndo,
-            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+            border = BorderStroke(1.dp, historyBorderColor),
+            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
             modifier = Modifier
-              .height(34.dp)
+              .defaultMinSize(minWidth = 34.dp, minHeight = 30.dp)
+              .height(if (isCompactTyping) 30.dp else 34.dp)
               .semantics { contentDescription = "Undo edit" }
               .pointerHoverIcon(if (editorState.canUndo) PointerIcon.Hand else PointerIcon.Default),
           ) {
-            Text("↶", style = MaterialTheme.typography.titleSmall)
+            Text(
+              text = "↶",
+              style = MaterialTheme.typography.titleSmall,
+              color = if (editorState.canUndo) {
+                MaterialTheme.colorScheme.onSurface
+              } else {
+                MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
+              },
+            )
           }
         }
 
@@ -328,13 +360,23 @@ fun WorkspaceEditorMainPane(
           OutlinedButton(
             onClick = { editorState.redo() },
             enabled = editorState.canRedo,
-            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+            border = BorderStroke(1.dp, redoBorderColor),
+            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
             modifier = Modifier
-              .height(34.dp)
+              .defaultMinSize(minWidth = 34.dp, minHeight = 30.dp)
+              .height(if (isCompactTyping) 30.dp else 34.dp)
               .semantics { contentDescription = "Redo edit" }
               .pointerHoverIcon(if (editorState.canRedo) PointerIcon.Hand else PointerIcon.Default),
           ) {
-            Text("↷", style = MaterialTheme.typography.titleSmall)
+            Text(
+              text = "↷",
+              style = MaterialTheme.typography.titleSmall,
+              color = if (editorState.canRedo) {
+                MaterialTheme.colorScheme.onSurface
+              } else {
+                MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
+              },
+            )
           }
         }
       }
@@ -348,9 +390,27 @@ fun WorkspaceEditorMainPane(
       ) {
         Button(
           onClick = onCompileAndPreview,
-          modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
+          contentPadding = if (isCompactTyping) {
+            PaddingValues(horizontal = 10.dp, vertical = 0.dp)
+          } else {
+            PaddingValues(horizontal = 16.dp, vertical = 8.dp)
+          },
+          modifier = Modifier
+            .then(
+              if (isCompactTyping) {
+                Modifier
+                  .defaultMinSize(minWidth = 40.dp, minHeight = 30.dp)
+                  .height(30.dp)
+              } else {
+                Modifier
+              },
+            )
+            .pointerHoverIcon(PointerIcon.Hand),
         ) {
-          Text("▶ Preview PDF & MIDI")
+          Text(
+            text = if (isCompactTyping) "▶ Preview" else "▶ Preview PDF & MIDI",
+            style = if (isCompactTyping) MaterialTheme.typography.labelMedium else MaterialTheme.typography.labelLarge,
+          )
         }
       }
 
@@ -417,68 +477,72 @@ fun WorkspaceEditorMainPane(
       }
     }
 
-    // File tabs for main score + parts/*.ly management (+ Part, Rename Part, Delete Part)
-    FlexBox(
-      config = {
-        wrap(FlexWrap.Wrap)
-        alignItems(FlexAlignItems.Center)
-        gap(6.dp)
-      },
-      modifier = Modifier.fillMaxWidth(),
-    ) {
-      allFiles.forEach { fileName ->
-        val isActive = fileName == activeFile
-        val isPartFile = fileName != score.mainFileName
-        Box {
-          AssistChip(
-            onClick = {
-              if (isActive && isPartFile) {
-                partMenuForPath = fileName
-              } else {
-                selectedFileTab = fileName
+    // File tabs for main score + parts/*.ly management (+ Part, Rename Part, Delete Part).
+    // On compact phones while actively typing in a single-file score, collapse this row to give
+    // more vertical height to the code editor (multi-part scores keep it visible for tab switching).
+    if (!isCompactTyping || allFiles.size > 1) {
+      FlexBox(
+        config = {
+          wrap(FlexWrap.Wrap)
+          alignItems(FlexAlignItems.Center)
+          gap(6.dp)
+        },
+        modifier = Modifier.fillMaxWidth(),
+      ) {
+        allFiles.forEach { fileName ->
+          val isActive = fileName == activeFile
+          val isPartFile = fileName != score.mainFileName
+          Box {
+            AssistChip(
+              onClick = {
+                if (isActive && isPartFile) {
+                  partMenuForPath = fileName
+                } else {
+                  selectedFileTab = fileName
+                }
+              },
+              label = {
+                Text(
+                  text = when {
+                    isActive && isPartFile -> "● $fileName ▾"
+                    isActive -> "● $fileName"
+                    else -> fileName
+                  },
+                  fontFamily = FontFamily.Monospace,
+                )
+              },
+              modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
+            )
+            if (isPartFile) {
+              DropdownMenu(
+                expanded = partMenuForPath == fileName,
+                onDismissRequest = { partMenuForPath = null },
+              ) {
+                DropdownMenuItem(
+                  text = { Text("Rename Part…") },
+                  onClick = {
+                    partMenuForPath = null
+                    partToRename = fileName
+                  },
+                )
+                DropdownMenuItem(
+                  text = { Text("Delete Part…", color = MaterialTheme.colorScheme.error) },
+                  onClick = {
+                    partMenuForPath = null
+                    partToDelete = fileName
+                  },
+                )
               }
-            },
-            label = {
-              Text(
-                text = when {
-                  isActive && isPartFile -> "● $fileName ▾"
-                  isActive -> "● $fileName"
-                  else -> fileName
-                },
-                fontFamily = FontFamily.Monospace,
-              )
-            },
-            modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
-          )
-          if (isPartFile) {
-            DropdownMenu(
-              expanded = partMenuForPath == fileName,
-              onDismissRequest = { partMenuForPath = null },
-            ) {
-              DropdownMenuItem(
-                text = { Text("Rename Part…") },
-                onClick = {
-                  partMenuForPath = null
-                  partToRename = fileName
-                },
-              )
-              DropdownMenuItem(
-                text = { Text("Delete Part…", color = MaterialTheme.colorScheme.error) },
-                onClick = {
-                  partMenuForPath = null
-                  partToDelete = fileName
-                },
-              )
             }
           }
         }
-      }
 
-      AssistChip(
-        onClick = { showAddPartDialog = true },
-        label = { Text("+ Part") },
-        modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
-      )
+        AssistChip(
+          onClick = { showAddPartDialog = true },
+          label = { Text("+ Part") },
+          modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
+        )
+      }
     }
 
     // Status & cursor bar
@@ -523,9 +587,9 @@ fun WorkspaceEditorMainPane(
       ) {
         Column(
           modifier = Modifier
-            .heightIn(max = 120.dp)
+            .heightIn(max = if (isCompactTyping) 72.dp else 120.dp)
             .verticalScroll(rememberScrollState())
-            .padding(10.dp),
+            .padding(if (isCompactTyping) 6.dp else 10.dp),
         ) {
           score.diagnostics.take(MAX_DIAGNOSTICS_SHOWN).forEach { diag ->
             Text(
@@ -568,8 +632,8 @@ fun WorkspaceEditorMainPane(
       )
     }
 
-    // Quick-Symbol Toolbar: docked above the on-screen keyboard (imePadding) and hidden when a
-    // physical keyboard is attached. Symbols insert at the caret, or wrap the current selection.
+    // Quick-Symbol Toolbar: slim keyboard accessory strip docked flush above the soft keyboard
+    // (hidden automatically when a physical keyboard is attached).
     if (!hasPhysicalKeyboard || forceShowTouchToolbar) {
       Surface(
         tonalElevation = 3.dp,
@@ -580,22 +644,33 @@ fun WorkspaceEditorMainPane(
           modifier = Modifier
             .fillMaxWidth()
             .horizontalScroll(symbolToolbarScrollState)
-            .padding(horizontal = 8.dp, vertical = 2.dp),
-          horizontalArrangement = Arrangement.spacedBy(6.dp),
+            .padding(horizontal = 6.dp, vertical = 4.dp),
+          horizontalArrangement = Arrangement.spacedBy(5.dp),
           verticalAlignment = Alignment.CenterVertically,
         ) {
           LILYPOND_QUICK_SYMBOLS.forEach { symbol ->
-            AssistChip(
-              onClick = { editorState.insert(symbol) }, // the editor reports the change like any other edit
-              label = {
+            Surface(
+              onClick = { editorState.insert(symbol) },
+              shape = RoundedCornerShape(6.dp),
+              color = MaterialTheme.colorScheme.surface,
+              border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+              modifier = Modifier
+                .defaultMinSize(minWidth = 34.dp, minHeight = 32.dp)
+                .height(32.dp)
+                .pointerHoverIcon(PointerIcon.Hand),
+            ) {
+              Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier.padding(horizontal = 10.dp),
+              ) {
                 Text(
                   text = symbol.label,
+                  style = MaterialTheme.typography.labelLarge,
                   fontFamily = FontFamily.Monospace,
                   fontWeight = FontWeight.Bold,
                 )
-              },
-              modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
-            )
+              }
+            }
           }
         }
       }

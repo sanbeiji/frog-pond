@@ -6,6 +6,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
@@ -390,7 +391,7 @@ fun LilyPondCodeEditor(
       Canvas(
         modifier = Modifier
           .width(with(density) { gutterWidthPx.toDp() })
-          .heightIn(min = with(density) { contentHeightPx.toDp() }),
+          .height(with(density) { maxOf(contentHeightPx, viewportHeightPx).toDp() }),
       ) {
         val measuredLayout = layout
         val visibleTop = scrollState.value - glyphSize.height * 2f
