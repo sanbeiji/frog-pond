@@ -1,6 +1,7 @@
 package com.frogpond.editor.ui.main
 
 import android.media.MediaPlayer
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -23,6 +24,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -212,15 +214,17 @@ internal fun ScoreLibraryListPane(
           Grid(
             config = {
               val maxWidthDp = constraints.maxWidth.toDp()
-              val (cols, rows) = if (maxWidthDp < 800.dp) {
+              val isCompact = maxWidthDp < 800.dp
+              val (cols, rows) = if (isCompact) {
                 2 to 3
               } else {
                 3 to 2
               }
               val gapSizeDp = 8.dp
               val cellWidth = ((maxWidthDp - (gapSizeDp * (cols - 1))) / cols).coerceAtLeast(120.dp)
+              val rowHeight = if (isCompact) 118.dp else 104.dp
               repeat(cols) { column(cellWidth) }
-              repeat(rows) { row(96.dp) }
+              repeat(rows) { row(rowHeight) }
               gap(gapSizeDp)
             },
             modifier = Modifier.fillMaxWidth(),
@@ -236,18 +240,21 @@ internal fun ScoreLibraryListPane(
                   modifier = Modifier
                     .fillMaxSize()
                     .padding(10.dp),
-                  verticalArrangement = Arrangement.SpaceBetween,
+                  verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                   Text(
                     text = template.displayName,
                     style = MaterialTheme.typography.labelLarge,
                     fontWeight = FontWeight.Bold,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
                   )
                   Text(
                     text = template.instrumentationSummary,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 2,
+                    maxLines = 3,
+                    overflow = TextOverflow.Ellipsis,
                   )
                 }
               }
@@ -304,9 +311,10 @@ internal fun ScoreLibraryListPane(
               Box {
                 OutlinedButton(
                   onClick = { cardMenuExpanded = true },
+                  border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
                   contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
                   modifier = Modifier
-                    .height(28.dp)
+                    .height(30.dp)
                     .semantics { contentDescription = "Actions for ${score.title}" }
                     .pointerHoverIcon(PointerIcon.Hand),
                 ) {
@@ -372,6 +380,7 @@ internal fun ScoreLibraryListPane(
               }
               OutlinedButton(
                 onClick = { onSelectScoreDetail(score.id) },
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
                 modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
               ) {
                 Text("Project Files")
@@ -392,6 +401,7 @@ fun EmptyScoreDetailPlaceholder(
   Box(
     modifier = modifier
       .fillMaxSize()
+      .statusBarsPadding()
       .padding(24.dp),
     contentAlignment = Alignment.Center,
   ) {
@@ -428,16 +438,29 @@ fun ScoreOverviewDetailPane(
   onRenameScore: () -> Unit = {},
   onDuplicateScore: () -> Unit = {},
   onDeleteScore: () -> Unit = {},
+  onNavigateBack: (() -> Unit)? = null,
   modifier: Modifier = Modifier,
 ) {
   val scrollState = rememberScrollState()
   Column(
     modifier = modifier
       .fillMaxSize()
+      .statusBarsPadding()
       .verticalScroll(scrollState)
       .padding(20.dp),
     verticalArrangement = Arrangement.spacedBy(12.dp),
   ) {
+    if (onNavigateBack != null) {
+      OutlinedButton(
+        onClick = onNavigateBack,
+        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+        modifier = Modifier
+          .height(34.dp)
+          .pointerHoverIcon(PointerIcon.Hand),
+      ) {
+        Text("← Scores", style = MaterialTheme.typography.labelMedium)
+      }
+    }
     Text(
       text = score.title,
       style = MaterialTheme.typography.headlineSmall,
@@ -556,6 +579,7 @@ fun SheetMusicPreviewSupportingPane(
   onExportCleanPdf: () -> Unit = {},
   onExportMidi: () -> Unit = {},
   onShareCleanPdf: () -> Unit = {},
+  onNavigateBackToEditor: (() -> Unit)? = null,
   modifier: Modifier = Modifier,
 ) {
   var isMidiPlaying by rememberSaveable(score.id) { mutableStateOf(false) }
@@ -610,9 +634,26 @@ fun SheetMusicPreviewSupportingPane(
   Column(
     modifier = modifier
       .fillMaxSize()
+      .statusBarsPadding()
       .padding(12.dp),
     verticalArrangement = Arrangement.spacedBy(8.dp),
   ) {
+    if (onNavigateBackToEditor != null) {
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        OutlinedButton(
+          onClick = onNavigateBackToEditor,
+          contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+          modifier = Modifier
+            .height(34.dp)
+            .pointerHoverIcon(PointerIcon.Hand),
+        ) {
+          Text("← Editor", style = MaterialTheme.typography.labelMedium)
+        }
+      }
+    }
     // Area 1: Sheet Music PDF Preview (takes all available height via weight(1f))
     OutlinedCard(
       modifier = Modifier
@@ -914,6 +955,7 @@ fun AiAssistantExtraPane(
   Column(
     modifier = modifier
       .fillMaxSize()
+      .statusBarsPadding()
       .verticalScroll(scrollState)
       .padding(16.dp),
     verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -1056,6 +1098,7 @@ fun SettingsPane(
   Column(
     modifier = modifier
       .fillMaxSize()
+      .statusBarsPadding()
       .verticalScroll(scrollState)
       .padding(24.dp),
     verticalArrangement = Arrangement.spacedBy(16.dp),

@@ -740,6 +740,9 @@ fun MainNavigation(
               onRenameScore = { scoreToRename = score },
               onDuplicateScore = { handleDuplicateScore(score, openWorkspace = false) },
               onDeleteScore = { scoreToDelete = score },
+              onNavigateBack = if (!isWideScreen) {
+                { backStack.removeLastOrNull() }
+              } else null,
             )
           }
 
@@ -910,6 +913,9 @@ fun MainNavigation(
                   }
                 }
               },
+              onNavigateBackToEditor = if (!isWideScreen) {
+                { backStack.removeLastOrNull() }
+              } else null,
             )
           }
 
