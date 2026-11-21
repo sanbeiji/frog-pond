@@ -107,6 +107,17 @@ Musicians, composers, and arrangers lack a modern, offline-capable LilyPond shee
 
 ### Post-MVP Phase 4: Off-Device Storage, Cloud Sync & Sharing (Socratic Design + Implementation)
 1. **Socratic Architecture Session (`socratic` skill):**
-   - Conduct a dedicated Socratic exploration using the `socratic` skill to rethink how users move scores off-device, synchronize across devices, back up work, and collaborate/share scores—evaluating provider-agnostic models (e.g., cloud-backed folders, portable project bundles, share links, WebDAV/Drive/SAF sync) alongside Git/GitHub rather than coupling exclusively to GitHub upfront.
+   - Conduct a dedicated Socratic exploration using the `socratic` skill to rethink how users move scores off-device (and bring external projects onto the device), synchronize across devices, back up work, and collaborate/share scores—evaluating provider-agnostic models (e.g., cloud-backed folders, portable project bundles, share links, WebDAV/Drive/SAF sync) alongside Git/GitHub rather than coupling exclusively to GitHub upfront.
 2. **GitHub Integration Candidate (`FrogPondScores`):**
    - Keep GitHub (OAuth Device Flow / PAT + atomic Git Trees commits for `<slug>.ly`, `parts/*.ly`, `.pdf`, `.midi`, and atomic rename delete+add commits) as a first-class option within the broader Post-MVP Phase 4 cloud & sharing architecture.
+
+### Post-MVP Phase 5: Complex Multi-Movement `\include` Projects & Score Ingestion (Mutopia, GitHub & `.zip`)
+*Reference real-world benchmark:* [Mutopia #890 — J.S. Bach, *Suite No. 3 in C Major, BWV 1009*](https://www.mutopiaproject.org/cgibin/piece-info.cgi?id=890) (multi-movement suite stitched together via `\include` across movement and header files).
+1. **Arbitrary Multi-File & Multi-Movement Project Layouts:**
+   - Expand `ScoreStorage` and Workspace file navigation beyond `parts/*.ly` to support arbitrary relative project trees: root-level sibling movement files (`1-prelude.ly`, `2-allemande.ly`, …), nested subfolders (`common/`, `movements/`), and `.ily` / `.scm` include files.
+   - Pass `-I` (`--include`) search paths to `LilyPondCompilerService` for project subdirectories and resolve Point-and-Click `textedit://` jumps across any `.ly` / `.ily` file in the tree.
+   - Support **selectable build targets** within a project (e.g., compiling the master `\book` score vs. compiling a single movement or instrument part on its own), plus configurable/extended compile timeouts for large multi-page suites.
+   - Handle legacy LilyPond `\version` editions common on Mutopia (e.g. `2.14`–`2.22`) via rule-based `convert-ly`-style syntax upgrades (or optional Post-MVP Phase 2 AI-assisted migration to `2.24.4`).
+2. **External Score Ingestion Pipeline (Mutopia Project, GitHub & Archives):**
+   - **Local `.ly` & `.zip` Bundle Import (SAF / Share-to-FrogPond):** Safely unpack multi-file `.zip` bundles (such as Mutopia `*-lys.zip` downloads, with zip-slip confinement), auto-detect the root entry `.ly` file (the file containing `\book` / `\score` that `\include`s sibling files, or prompt if multiple entry points exist), and populate `project.json` from `\header` metadata (`title`, `composer`, `mutopiatitle`, license/attribution).
+   - **Direct URL / Catalog Ingestion (Mutopia & GitHub):** Allow pasting a Mutopia piece URL (e.g. `mutopiaproject.org/cgibin/piece-info.cgi?id=890`), direct `.ly` / `-lys.zip` URL, or public GitHub repository/subfolder URL to fetch the complete multi-file score directly into `FrogPondScores/<slug>/` for offline editing and compilation.

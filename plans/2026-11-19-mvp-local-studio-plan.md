@@ -11,7 +11,9 @@ With the real upstream **GNU LilyPond 2.24.4 + Guile 3.0.11 + Cairo 1.18.4** `ar
 - **Post-MVP Phase 3 — `ABI=x86_64` NDK CI Build (Intel/AMD Googlebooks & `x86_64` Emulators):**
   Trigger the existing GitHub Actions cross-build pipeline (`scripts/lilypond-android/`) for `ABI=x86_64` so Intel/AMD Chromebooks/Googlebooks and `x86_64` emulators run natively alongside ARM Googlebooks, tablets, foldables, and phones (`arm64-v8a`).
 - **Post-MVP Phase 4 — Socratic Cloud Storage, Sync & Sharing Design + Implementation:**
-  A dedicated Socratic design phase (using the `socratic` skill) exploring how scores move off-device, sync across devices, back up, and share with collaborators—evaluating provider-agnostic workflows alongside GitHub (`FrogPondScores`) rather than locking exclusively to GitHub upfront.
+  A dedicated Socratic design phase (using the `socratic` skill) exploring how scores move off-device (and onto the device), sync across devices, back up, and share with collaborators—evaluating provider-agnostic workflows alongside GitHub (`FrogPondScores`) rather than locking exclusively to GitHub upfront.
+- **Post-MVP Phase 5 — Multi-Movement `\include` Projects & External Score Ingestion (Mutopia, GitHub & `.zip`):**
+  Support real-world multi-movement/nested `\include` trees (`.ly` + `.ily` siblings/subfolders, `-I` include paths, selectable movement vs. full-`\book` compile targets, legacy `\version` upgrade helpers) and direct score ingestion from `.zip` bundles, Mutopia Project URLs (e.g. Mutopia `#890`, Bach *BWV 1009*), and GitHub repositories.
 
 ---
 
