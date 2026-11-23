@@ -620,9 +620,8 @@ fun SheetMusicPreviewSupportingPane(
   onPointAndClickNote: (ScoreNoteBox) -> Unit,
   onOpenAiAssistant: () -> Unit,
   activeFileName: String = score.mainFileName,
-  onExportCleanPdf: () -> Unit = {},
-  onExportMidi: () -> Unit = {},
-  onShareCleanPdf: () -> Unit = {},
+  onSharePdf: () -> Unit = {},
+  onShareMidi: () -> Unit = {},
   onNavigateBackToEditor: (() -> Unit)? = null,
   modifier: Modifier = Modifier,
 ) {
@@ -745,12 +744,14 @@ fun SheetMusicPreviewSupportingPane(
           Box {
             OutlinedButton(
               onClick = { exportMenuExpanded = true },
-              contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+              border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+              contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
               modifier = Modifier
                 .height(28.dp)
+                .semantics { contentDescription = "Sheet music actions" }
                 .pointerHoverIcon(PointerIcon.Hand),
             ) {
-              Text("Export ▾", style = MaterialTheme.typography.labelSmall)
+              Text("⋮", style = MaterialTheme.typography.labelMedium)
             }
 
             DropdownMenu(
@@ -758,24 +759,17 @@ fun SheetMusicPreviewSupportingPane(
               onDismissRequest = { exportMenuExpanded = false },
             ) {
               DropdownMenuItem(
-                text = { Text("Save clean PDF (no point-and-click)…", style = MaterialTheme.typography.bodyLarge) },
+                text = { Text("Share PDF", style = MaterialTheme.typography.bodyLarge) },
                 onClick = {
                   exportMenuExpanded = false
-                  onExportCleanPdf()
+                  onSharePdf()
                 },
               )
               DropdownMenuItem(
-                text = { Text("Save MIDI (.midi)…", style = MaterialTheme.typography.bodyLarge) },
+                text = { Text("Share MIDI", style = MaterialTheme.typography.bodyLarge) },
                 onClick = {
                   exportMenuExpanded = false
-                  onExportMidi()
-                },
-              )
-              DropdownMenuItem(
-                text = { Text("Share clean PDF…", style = MaterialTheme.typography.bodyLarge) },
-                onClick = {
-                  exportMenuExpanded = false
-                  onShareCleanPdf()
+                  onShareMidi()
                 },
               )
             }

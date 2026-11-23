@@ -1,8 +1,6 @@
 package com.frogpond.editor
 
 import android.content.Intent
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -34,7 +32,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -85,9 +82,6 @@ import com.frogpond.editor.ui.main.SettingsPane
 import com.frogpond.editor.ui.main.SheetMusicPreviewSupportingPane
 import com.frogpond.editor.ui.main.WorkspaceEditorMainPane
 import java.io.File
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 
 /**
  * Custom Navigation 3 [Scene] that displays the Score Library list and Score Overview detail
@@ -311,7 +305,6 @@ fun MainNavigation(
   },
 ) {
   val uiContext = LocalContext.current
-  val exportScope = rememberCoroutineScope()
   val scores by viewModel.scores.collectAsStateWithLifecycle()
   val saveStatus by viewModel.saveStatus.collectAsStateWithLifecycle()
   val backStack = rememberNavBackStack(Main)
@@ -329,7 +322,6 @@ fun MainNavigation(
   var autoClosePairsEnabled by rememberSaveable { mutableStateOf(true) }
   var statusBanner by rememberSaveable { mutableStateOf("Native compiler ready") }
   var isNavBarVisible by rememberSaveable { mutableStateOf(true) }
-  var pendingExportSourcePath by rememberSaveable { mutableStateOf<String?>(null) }
 
   // Project lifecycle dialog state
   var pendingCreateTemplate by remember { mutableStateOf<ScoreTemplate?>(null) }
@@ -337,37 +329,27 @@ fun MainNavigation(
   var scoreToRename by remember { mutableStateOf<ScoreProject?>(null) }
   var scoreToDelete by remember { mutableStateOf<ScoreProject?>(null) }
 
-  fun copyPendingExportToUri(destUri: android.net.Uri?) {
-    val srcPath = pendingExportSourcePath
-    pendingExportSourcePath = null
-    if (destUri != null && srcPath != null) {
-      exportScope.launch {
-        val written = withContext(Dispatchers.IO) {
-          runCatching {
-            val srcFile = File(srcPath)
-            if (!srcFile.isFile) return@runCatching false
-            context.contentResolver.openOutputStream(destUri)?.use { out ->
-              srcFile.inputStream().use { input -> input.copyTo(out) }
-            } != null
-          }.getOrDefault(false)
-        }
-        statusBanner = if (written) {
-          "Exported ${File(srcPath).name} cleanly"
-        } else {
-          "Failed to write exported file"
-        }
-      }
+  fun shareFileViaSystemSheet(
+    file: File,
+    mimeType: String,
+    subject: String,
+    chooserTitle: String,
+  ): Result<Unit> = runCatching {
+    val shareUri = FileProvider.getUriForFile(
+      context,
+      "${context.packageName}.fileprovider",
+      file,
+    )
+    val shareIntent = Intent(Intent.ACTION_SEND).apply {
+      type = mimeType
+      putExtra(Intent.EXTRA_STREAM, shareUri)
+      putExtra(Intent.EXTRA_SUBJECT, subject)
+      addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
     }
+    val chooser = Intent.createChooser(shareIntent, chooserTitle)
+      .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    uiContext.startActivity(chooser)
   }
-
-  val savePdfLauncher = rememberLauncherForActivityResult(
-    contract = ActivityResultContracts.CreateDocument("application/pdf"),
-    onResult = ::copyPendingExportToUri,
-  )
-  val saveMidiLauncher = rememberLauncherForActivityResult(
-    contract = ActivityResultContracts.CreateDocument("audio/midi"),
-    onResult = ::copyPendingExportToUri,
-  )
 
   // Pending "move the editor caret here" request (Point-and-Click taps, error list). Cleared by the editor once applied.
   var editorJump by remember { mutableStateOf<EditorJump?>(null) }
@@ -871,61 +853,51 @@ fun MainNavigation(
                   backStack.add(WorkspaceAiAssistantKey(score.id))
                 }
               },
-              onExportCleanPdf = {
-                statusBanner = "Compiling clean PDF (-dno-point-and-click) for ${score.slug}…"
-                viewModel.exportCleanScore(score.id) { exportResult ->
-                  val pdfFile = exportResult?.pdfFile
-                  if (exportResult?.success == true && pdfFile != null) {
-                    pendingExportSourcePath = pdfFile.absolutePath
-                    savePdfLauncher.launch("${score.slug}.pdf")
-                  } else {
-                    statusBanner = "Clean PDF export failed — check score diagnostics"
-                  }
-                }
-              },
-              onExportMidi = {
-                val existingMidi = score.compiledMidiPath?.let(::File)?.takeIf { it.isFile && it.length() > 0L }
-                if (existingMidi != null) {
-                  pendingExportSourcePath = existingMidi.absolutePath
-                  saveMidiLauncher.launch("${score.slug}.midi")
-                } else {
-                  viewModel.exportCleanScore(score.id) { exportResult ->
-                    val midiFile = exportResult?.midiFile
-                    if (midiFile != null && midiFile.isFile) {
-                      pendingExportSourcePath = midiFile.absolutePath
-                      saveMidiLauncher.launch("${score.slug}.midi")
-                    } else {
-                      statusBanner = "MIDI export unavailable — add a \\midi { } block to your score"
-                    }
-                  }
-                }
-              },
-              onShareCleanPdf = {
+              onSharePdf = {
                 statusBanner = "Preparing clean PDF (-dno-point-and-click) to share…"
                 viewModel.exportCleanScore(score.id) { exportResult ->
                   val pdfFile = exportResult?.pdfFile
                   if (exportResult?.success == true && pdfFile != null) {
-                    runCatching {
-                      val shareUri = FileProvider.getUriForFile(
-                        context,
-                        "${context.packageName}.fileprovider",
-                        pdfFile,
-                      )
-                      val shareIntent = Intent(Intent.ACTION_SEND).apply {
-                        type = "application/pdf"
-                        putExtra(Intent.EXTRA_STREAM, shareUri)
-                        putExtra(Intent.EXTRA_SUBJECT, score.title)
-                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                      }
-                      val chooser = Intent.createChooser(shareIntent, "Share ${score.title} PDF")
-                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                      uiContext.startActivity(chooser)
+                    shareFileViaSystemSheet(
+                      file = pdfFile,
+                      mimeType = "application/pdf",
+                      subject = score.title,
+                      chooserTitle = "Share ${score.title} PDF",
+                    ).onSuccess {
                       statusBanner = "Shared clean ${score.slug}.pdf (zero Point-and-Click links)"
                     }.onFailure {
                       statusBanner = "Unable to open share sheet: ${it.message}"
                     }
                   } else {
-                    statusBanner = "Clean PDF export failed — check score diagnostics"
+                    statusBanner = "PDF export failed — check score diagnostics"
+                  }
+                }
+              },
+              onShareMidi = {
+                fun shareMidiFile(midiFile: File) {
+                  shareFileViaSystemSheet(
+                    file = midiFile,
+                    mimeType = "audio/midi",
+                    subject = "${score.title} MIDI",
+                    chooserTitle = "Share ${score.title} MIDI",
+                  ).onSuccess {
+                    statusBanner = "Shared ${score.slug}.midi"
+                  }.onFailure {
+                    statusBanner = "Unable to open share sheet: ${it.message}"
+                  }
+                }
+
+                val existingMidi = score.compiledMidiPath?.let(::File)?.takeIf { it.isFile && it.length() > 0L }
+                if (existingMidi != null) {
+                  shareMidiFile(existingMidi)
+                } else {
+                  viewModel.exportCleanScore(score.id) { exportResult ->
+                    val midiFile = exportResult?.midiFile
+                    if (midiFile != null && midiFile.isFile) {
+                      shareMidiFile(midiFile)
+                    } else {
+                      statusBanner = "MIDI unavailable — add a \\midi { } block to your score"
+                    }
                   }
                 }
               },
