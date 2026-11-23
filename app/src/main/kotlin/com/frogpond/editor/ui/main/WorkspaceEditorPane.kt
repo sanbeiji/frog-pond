@@ -105,6 +105,7 @@ fun WorkspaceEditorMainPane(
   onOpenAiAssistant: () -> Unit,
   onCommitToGitHub: () -> Unit,
   onActiveFileChanged: (String) -> Unit = {},
+  onRequestShareSource: (fileName: String) -> Unit = {},
   onRequestRenameScore: () -> Unit = {},
   onRequestDuplicateScore: () -> Unit = {},
   onRequestDeleteScore: () -> Unit = {},
@@ -256,7 +257,7 @@ fun WorkspaceEditorMainPane(
         modifier = Modifier.flex { grow(1f) },
       ) {
         Text(
-          text = if (isCompactTyping) score.title else "${score.title} (${score.mainFileName})",
+          text = score.title,
           style = if (isCompactTyping) MaterialTheme.typography.titleSmall else MaterialTheme.typography.titleMedium,
           maxLines = 1,
           overflow = TextOverflow.Ellipsis,
@@ -279,6 +280,13 @@ fun WorkspaceEditorMainPane(
             expanded = scoreMenuExpanded,
             onDismissRequest = { scoreMenuExpanded = false },
           ) {
+            DropdownMenuItem(
+              text = { Text("Share LilyPond source", style = MaterialTheme.typography.bodyLarge) },
+              onClick = {
+                scoreMenuExpanded = false
+                onRequestShareSource(activeFile)
+              },
+            )
             DropdownMenuItem(
               text = { Text("Rename score…", style = MaterialTheme.typography.bodyLarge) },
               onClick = {

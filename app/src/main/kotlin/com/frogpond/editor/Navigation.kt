@@ -406,7 +406,7 @@ fun MainNavigation(
     }
     viewModel.compileScoreInBackground(scoreId) { compiled ->
       if (compiled != null) {
-        statusBanner = "Compiled ${compiled.mainFileName} via native Cairo backend in ${compiled.lastCompileDurationMs} ms"
+        statusBanner = "Compiled ${compiled.mainFileName} in ${compiled.lastCompileDurationMs} ms"
       }
     }
   }
@@ -647,7 +647,7 @@ fun MainNavigation(
             }
             viewModel.compileScoreInBackground(targetId) { compiled ->
               if (compiled != null) {
-                statusBanner = "Compiled ${compiled.mainFileName} via native Cairo backend in ${compiled.lastCompileDurationMs} ms"
+                statusBanner = "Compiled ${compiled.mainFileName} in ${compiled.lastCompileDurationMs} ms"
               }
             }
             true
@@ -771,7 +771,7 @@ fun MainNavigation(
                   backStack.add(WorkspacePreviewKey(score.id))
                 }
                 viewModel.compileScoreInBackground(score.id) { compiled ->
-                  statusBanner = "Compiled ${score.mainFileName} (Cairo PDF + MIDI) in ${compiled?.lastCompileDurationMs ?: 45} ms"
+                  statusBanner = "Compiled ${score.mainFileName} in ${compiled?.lastCompileDurationMs ?: 45} ms"
                 }
               },
               onOpenAiAssistant = {
@@ -782,12 +782,35 @@ fun MainNavigation(
               onCommitToGitHub = {
                 if (isOnline && gitHubConnected) {
                   val committed = viewModel.commitToGitHub(score.id)
-                  statusBanner = "Committed ${score.slug} (.ly, .pdf, .midi) to FrogPondScores@main (${committed?.lastGitHubCommitSha})"
+                  statusBanner = "Committed ${score.slug} to FrogPondScores@main"
                 } else {
                   statusBanner = "GitHub sync unavailable while offline"
                 }
               },
               onActiveFileChanged = { activeEditorFile = it },
+              onRequestShareSource = { targetFileName ->
+                viewModel.flushPendingSaves()
+                runCatching {
+                  val scoresRoot = viewModel.scoresRootPath?.let(::File)
+                    ?: File(context.filesDir, "FrogPondScores")
+                  val scoreDir = File(scoresRoot, score.slug)
+                  val sourceFile = File(scoreDir, targetFileName).canonicalFile
+                  require(sourceFile.path.startsWith(scoreDir.canonicalPath + File.separator)) {
+                    "Invalid source file path"
+                  }
+                  sourceFile.parentFile?.mkdirs()
+                  sourceFile.writeText(score.sourceOf(targetFileName).orEmpty())
+                  shareFileViaSystemSheet(
+                    file = sourceFile,
+                    mimeType = "text/plain",
+                    subject = "${score.title} — ${sourceFile.name}",
+                    chooserTitle = "Share LilyPond source",
+                  ).getOrThrow()
+                  statusBanner = "Shared ${sourceFile.name}"
+                }.onFailure { err ->
+                  statusBanner = "Unable to share LilyPond source: ${err.message}"
+                }
+              },
               onRequestRenameScore = { scoreToRename = score },
               onRequestDuplicateScore = { handleDuplicateScore(score, openWorkspace = true) },
               onRequestDeleteScore = { scoreToDelete = score },
@@ -846,7 +869,7 @@ fun MainNavigation(
                   backStack.removeLastOrNull()
                 }
                 requestEditorJump(noteBox.fileName, noteBox.line, noteBox.column)
-                statusBanner = "Point-and-Click → ${noteBox.fileName ?: score.mainFileName}:${noteBox.line}:${noteBox.column} (${noteBox.pitchLabel})"
+                statusBanner = "Point-and-click → ${noteBox.fileName ?: score.mainFileName}:${noteBox.line}:${noteBox.column} • ${noteBox.pitchLabel}"
               },
               onOpenAiAssistant = {
                 if (backStack.none { it is WorkspaceAiAssistantKey }) {
@@ -854,7 +877,7 @@ fun MainNavigation(
                 }
               },
               onSharePdf = {
-                statusBanner = "Preparing clean PDF (-dno-point-and-click) to share…"
+                statusBanner = "Preparing ${score.slug}.pdf…"
                 viewModel.exportCleanScore(score.id) { exportResult ->
                   val pdfFile = exportResult?.pdfFile
                   if (exportResult?.success == true && pdfFile != null) {
@@ -864,7 +887,7 @@ fun MainNavigation(
                       subject = score.title,
                       chooserTitle = "Share ${score.title} PDF",
                     ).onSuccess {
-                      statusBanner = "Shared clean ${score.slug}.pdf (zero Point-and-Click links)"
+                      statusBanner = "Shared ${score.slug}.pdf"
                     }.onFailure {
                       statusBanner = "Unable to open share sheet: ${it.message}"
                     }
