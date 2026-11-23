@@ -37,7 +37,6 @@ import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.CenterAlignedTopAppBar
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -48,7 +47,6 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.PlainTooltip
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
 import androidx.compose.material3.rememberSliderState
 import androidx.compose.material3.Surface
@@ -57,7 +55,6 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TooltipAnchorPosition
 import androidx.compose.material3.TooltipBox
 import androidx.compose.material3.TooltipDefaults
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberTooltipState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -76,26 +73,20 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.mediaQuery
-import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Devices
 import androidx.compose.ui.tooling.preview.Preview
-import androidx.compose.ui.UiMediaScope
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation3.runtime.NavKey
 import com.frogpond.editor.FrogPondFeatureFlags
-import com.frogpond.editor.R
 import com.frogpond.editor.ScoreDetailKey
 import com.frogpond.editor.data.DefaultDataRepository
 import com.frogpond.editor.model.ScoreNoteBox
@@ -144,10 +135,7 @@ fun MainScreen(
 }
 
 @OptIn(
-  ExperimentalMaterial3Api::class,
   ExperimentalLayoutApi::class,
-  ExperimentalComposeUiApi::class,
-  ExperimentalMediaQueryApi::class,
 )
 @Composable
 internal fun ScoreLibraryListPane(
@@ -160,54 +148,24 @@ internal fun ScoreLibraryListPane(
   onDeleteScore: (ScoreProject) -> Unit = {},
   modifier: Modifier = Modifier,
 ) {
-  val scrollBehavior = TopAppBarDefaults.enterAlwaysScrollBehavior()
   val gridState = rememberLazyGridState()
-  val hasPhysicalKeyboard = mediaQuery { keyboardKind == UiMediaScope.KeyboardKind.Physical }
-  val isFinePointer = mediaQuery { pointerPrecision == UiMediaScope.PointerPrecision.Fine }
 
-  Scaffold(
-    modifier = modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
-    topBar = {
-      CenterAlignedTopAppBar(
-        title = {
-          Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Text(
-              text = stringResource(R.string.app_name),
-              style = MaterialTheme.typography.titleLarge,
-            )
-            Text(
-              text = if (hasPhysicalKeyboard || isFinePointer) {
-                "Googlebook & large-screen adaptive mode • Ctrl+N new score"
-              } else {
-                "Offline-first LilyPond 2.24+ sheet music studio"
-              },
-              style = MaterialTheme.typography.labelSmall,
-            )
-          }
-        },
-        scrollBehavior = scrollBehavior,
-        colors = TopAppBarDefaults.topAppBarColors(
-          containerColor = MaterialTheme.colorScheme.primaryContainer,
-          titleContentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-        ),
-      )
-    },
-  ) { innerPadding ->
-    LazyVerticalGrid(
-      columns = GridCells.Adaptive(minSize = 280.dp),
-      state = gridState,
-      modifier = Modifier
-        .fillMaxSize()
-        .padding(innerPadding)
-        .padding(horizontal = 16.dp),
-      verticalArrangement = Arrangement.spacedBy(12.dp),
-      horizontalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-      item(span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) }) {
-        Column(
-          modifier = Modifier.padding(top = 12.dp, bottom = 4.dp),
-          verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
+  LazyVerticalGrid(
+    columns = GridCells.Adaptive(minSize = 280.dp),
+    state = gridState,
+    contentPadding = PaddingValues(bottom = 16.dp),
+    modifier = modifier
+      .fillMaxSize()
+      .statusBarsPadding()
+      .padding(horizontal = 16.dp),
+    verticalArrangement = Arrangement.spacedBy(12.dp),
+    horizontalArrangement = Arrangement.spacedBy(12.dp),
+  ) {
+    item(span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) }) {
+      Column(
+        modifier = Modifier.padding(top = 12.dp, bottom = 4.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+      ) {
           Text(
             text = "Starter templates (offline ready)",
             style = MaterialTheme.typography.titleMedium,
@@ -394,7 +352,6 @@ internal fun ScoreLibraryListPane(
           }
         }
       }
-    }
   }
 }
 
