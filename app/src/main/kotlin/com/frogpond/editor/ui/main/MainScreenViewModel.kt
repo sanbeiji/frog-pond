@@ -44,6 +44,9 @@ class MainScreenViewModel(
   val scoresRootPath: String?
     get() = dataRepository.scoresRootPath
 
+  val isFirstRunSession: Boolean
+    get() = dataRepository.isFirstRunSession
+
   private val _saveStatus = MutableStateFlow<SaveStatus>(SaveStatus.Idle)
   val saveStatus: StateFlow<SaveStatus> = _saveStatus.asStateFlow()
 

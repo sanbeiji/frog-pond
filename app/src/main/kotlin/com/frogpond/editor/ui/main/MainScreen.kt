@@ -1,6 +1,7 @@
 package com.frogpond.editor.ui.main
 
 import android.media.MediaPlayer
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -124,6 +125,7 @@ fun MainScreen(
 
   ScoreLibraryListPane(
     scores = scores,
+    initiallyShowTemplates = viewModel.isFirstRunSession || scores.isEmpty(),
     onSelectScoreDetail = { scoreId -> onItemClick(ScoreDetailKey(scoreId)) },
     onOpenWorkspace = onOpenWorkspace,
     onCreateFromTemplate = onCreateFromTemplate,
@@ -146,9 +148,18 @@ internal fun ScoreLibraryListPane(
   onRenameScore: (ScoreProject) -> Unit = {},
   onDuplicateScore: (ScoreProject) -> Unit = {},
   onDeleteScore: (ScoreProject) -> Unit = {},
+  initiallyShowTemplates: Boolean = true,
   modifier: Modifier = Modifier,
 ) {
   val gridState = rememberLazyGridState()
+  var showStarterTemplates by rememberSaveable { mutableStateOf(initiallyShowTemplates || scores.isEmpty()) }
+
+  // Automatically reveal starter templates if all saved scores are deleted from the filesystem.
+  LaunchedEffect(scores.isEmpty()) {
+    if (scores.isEmpty()) {
+      showStarterTemplates = true
+    }
+  }
 
   LazyVerticalGrid(
     columns = GridCells.Adaptive(minSize = 280.dp),
@@ -166,10 +177,12 @@ internal fun ScoreLibraryListPane(
         modifier = Modifier.padding(top = 12.dp, bottom = 4.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
       ) {
-          Text(
-            text = "Starter templates (offline ready)",
-            style = MaterialTheme.typography.titleMedium,
-          )
+        CollapsibleSectionHeader(
+          title = "Starter templates",
+          expanded = showStarterTemplates,
+          onToggle = { showStarterTemplates = !showStarterTemplates },
+        )
+        AnimatedVisibility(visible = showStarterTemplates) {
           // Non-lazy adaptive 6-item Grid using Compose 1.13 ExperimentalGridApi
           Grid(
             config = {
@@ -219,13 +232,14 @@ internal fun ScoreLibraryListPane(
               }
             }
           }
-          Spacer(modifier = Modifier.height(8.dp))
-          Text(
-            text = "FrogPondScores local projects",
-            style = MaterialTheme.typography.titleMedium,
-          )
         }
+        Spacer(modifier = Modifier.height(4.dp))
+        Text(
+          text = "FrogPondScores local projects",
+          style = MaterialTheme.typography.titleMedium,
+        )
       }
+    }
 
       items(scores, key = { it.id }) { score ->
         var cardMenuExpanded by remember(score.id) { mutableStateOf(false) }
@@ -352,6 +366,42 @@ internal fun ScoreLibraryListPane(
           }
         }
       }
+  }
+}
+
+@Composable
+internal fun CollapsibleSectionHeader(
+  title: String,
+  expanded: Boolean,
+  onToggle: () -> Unit,
+  modifier: Modifier = Modifier,
+) {
+  Surface(
+    onClick = onToggle,
+    shape = RoundedCornerShape(8.dp),
+    color = Color.Transparent,
+    modifier = modifier
+      .fillMaxWidth()
+      .semantics { contentDescription = if (expanded) "Hide $title" else "Show $title" }
+      .pointerHoverIcon(PointerIcon.Hand),
+  ) {
+    Row(
+      modifier = Modifier
+        .fillMaxWidth()
+        .padding(vertical = 6.dp),
+      horizontalArrangement = Arrangement.SpaceBetween,
+      verticalAlignment = Alignment.CenterVertically,
+    ) {
+      Text(
+        text = title,
+        style = MaterialTheme.typography.titleMedium,
+      )
+      Text(
+        text = if (expanded) "Hide ▴" else "Show ▾",
+        style = MaterialTheme.typography.labelLarge,
+        color = MaterialTheme.colorScheme.primary,
+      )
+    }
   }
 }
 

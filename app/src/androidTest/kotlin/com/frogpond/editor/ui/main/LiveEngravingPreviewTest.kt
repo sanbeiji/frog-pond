@@ -33,6 +33,15 @@ class LiveEngravingPreviewTest {
 
   @Test
   fun selectingSoloInstrumentTemplate_compilesRendersZoomsAndJumpsCaretOnNoteheadTap() {
+    // Expand starter templates if collapsed (when saved projects already exist on disk).
+    if (
+      composeTestRule
+        .onAllNodesWithText(ScoreTemplate.SoloInstrument.instrumentationSummary)
+        .fetchSemanticsNodes()
+        .isEmpty()
+    ) {
+      composeTestRule.onNodeWithText("Starter templates").performClick()
+    }
     // Match the starter template card uniquely via its instrumentation subtitle so repeated runs
     // with existing saved "Solo instrument" projects in FrogPondScores remain 100% idempotent.
     composeTestRule.onNodeWithText(ScoreTemplate.SoloInstrument.instrumentationSummary).performClick()

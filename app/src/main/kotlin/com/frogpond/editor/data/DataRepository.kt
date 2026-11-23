@@ -26,6 +26,10 @@ interface DataRepository {
 
   val scoresRootPath: String?
 
+  /** True when this launch seeded fresh starter data or has no persistent storage yet. */
+  val isFirstRunSession: Boolean
+    get() = false
+
   fun createScoreFromTemplate(
     template: ScoreTemplate,
     customTitle: String? = null,
@@ -112,11 +116,15 @@ class DefaultDataRepository(
   private val compilerService: LilyPondCompilerService? = null,
   private val storage: ScoreStorage? = null,
 ) : DataRepository {
+  private var firstRunDetected: Boolean = false
   private val _scores = MutableStateFlow(loadInitialScores())
   override val scores: StateFlow<List<ScoreProject>> = _scores.asStateFlow()
 
   override val scoresRootPath: String?
     get() = storage?.scoresRootDir?.absolutePath
+
+  override val isFirstRunSession: Boolean
+    get() = firstRunDetected
 
   override fun createScoreFromTemplate(
     template: ScoreTemplate,
@@ -540,10 +548,14 @@ class DefaultDataRepository(
     ScoreProjectUtils.uniqueSlug(baseId, takenIds)
 
   private fun loadInitialScores(): List<ScoreProject> {
-    val store = storage ?: return defaultStarterScores().map(::withAnalysis)
+    val store = storage ?: run {
+      firstRunDetected = true
+      return defaultStarterScores().map(::withAnalysis)
+    }
     val loaded = runCatching {
       var projects = store.loadAll()
       if (projects.isEmpty() && !store.hasBeenSeeded()) {
+        firstRunDetected = true
         defaultStarterScores().forEach(store::save)
         store.markSeeded()
         projects = store.loadAll()

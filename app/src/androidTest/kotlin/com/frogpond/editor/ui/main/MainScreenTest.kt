@@ -42,4 +42,13 @@ class MainScreenTest {
     composeTestRule.onNodeWithText(ScoreTemplate.SoloPlusPiano.displayName).performClick()
     assertEquals(listOf(ScoreTemplate.SoloPlusPiano), createdTemplates)
   }
+
+  @Test
+  fun starterTemplatesCanBeHiddenAndShown() {
+    composeTestRule.onNodeWithText(ScoreTemplate.Blank.displayName).assertExists()
+    composeTestRule.onNodeWithText("Starter templates").performClick()
+    composeTestRule.onNodeWithText(ScoreTemplate.Blank.displayName).assertDoesNotExist()
+    composeTestRule.onNodeWithText("Starter templates").performClick()
+    composeTestRule.onNodeWithText(ScoreTemplate.Blank.displayName).assertExists()
+  }
 }
