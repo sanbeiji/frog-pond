@@ -470,9 +470,9 @@ private fun PdfScorePageItem(
 
   val primaryHighlightColor = MaterialTheme.colorScheme.primary
   val imageDescription = if (pageDim.pageIndex == 0) {
-    "Engraved Sheet Music PDF for ${score.title}"
+    "Engraved sheet music PDF for ${score.title}"
   } else {
-    "Engraved Sheet Music PDF for ${score.title} (Page ${pageDim.pageIndex + 1})"
+    "Engraved sheet music PDF for ${score.title} (page ${pageDim.pageIndex + 1})"
   }
 
   Box(

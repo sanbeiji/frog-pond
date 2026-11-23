@@ -25,7 +25,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.frogpond.editor.data.DefaultDataRepository
 import com.frogpond.editor.data.ScoreProjectUtils
@@ -51,24 +50,29 @@ fun CreateScoreDialog(
 
   AlertDialog(
     onDismissRequest = onDismiss,
-    title = { Text("New Score — ${template.displayName}") },
+    title = {
+      Text(
+        text = "New score — ${template.displayName}",
+        style = MaterialTheme.typography.headlineSmall,
+      )
+    },
     text = {
       Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         OutlinedTextField(
           value = titleInput,
           onValueChange = { titleInput = it },
-          label = { Text("Score Title") },
+          label = { Text("Score title", style = MaterialTheme.typography.bodyMedium) },
           singleLine = true,
           isError = trimmedTitle.isEmpty(),
           supportingText = if (trimmedTitle.isEmpty()) {
-            { Text("Enter a title for your score") }
+            { Text("Enter a title for your score", style = MaterialTheme.typography.bodySmall) }
           } else null,
           modifier = Modifier.fillMaxWidth(),
         )
         OutlinedTextField(
           value = composerInput,
           onValueChange = { composerInput = it },
-          label = { Text("Composer (optional)") },
+          label = { Text("Composer (optional)", style = MaterialTheme.typography.bodyMedium) },
           singleLine = true,
           modifier = Modifier.fillMaxWidth(),
         )
@@ -88,12 +92,12 @@ fun CreateScoreDialog(
         onClick = { onCreate(trimmedTitle, composerInput.trim()) },
         enabled = trimmedTitle.isNotEmpty(),
       ) {
-        Text("Create Score")
+        Text("Create score", style = MaterialTheme.typography.labelLarge)
       }
     },
     dismissButton = {
       TextButton(onClick = onDismiss) {
-        Text("Cancel")
+        Text("Cancel", style = MaterialTheme.typography.labelLarge)
       }
     },
   )
@@ -120,22 +124,29 @@ fun RenameScoreDialog(
 
   AlertDialog(
     onDismissRequest = onDismiss,
-    title = { Text("Rename Score") },
+    title = {
+      Text(
+        text = "Rename score",
+        style = MaterialTheme.typography.headlineSmall,
+      )
+    },
     text = {
       Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         OutlinedTextField(
           value = titleInput,
           onValueChange = { titleInput = it },
-          label = { Text("Score Title") },
+          label = { Text("Score title", style = MaterialTheme.typography.bodyMedium) },
           singleLine = true,
           isError = validationError != null,
-          supportingText = validationError?.let { err -> { Text(err) } },
+          supportingText = validationError?.let { err ->
+            { Text(err, style = MaterialTheme.typography.bodySmall) }
+          },
           modifier = Modifier.fillMaxWidth(),
         )
         OutlinedTextField(
           value = composerInput,
           onValueChange = { composerInput = it },
-          label = { Text("Composer") },
+          label = { Text("Composer", style = MaterialTheme.typography.bodyMedium) },
           singleLine = true,
           modifier = Modifier.fillMaxWidth(),
         )
@@ -153,12 +164,12 @@ fun RenameScoreDialog(
         onClick = { onRename(trimmedTitle, composerInput.trim()) },
         enabled = validationError == null,
       ) {
-        Text("Rename")
+        Text("Rename", style = MaterialTheme.typography.labelLarge)
       }
     },
     dismissButton = {
       TextButton(onClick = onDismiss) {
-        Text("Cancel")
+        Text("Cancel", style = MaterialTheme.typography.labelLarge)
       }
     },
   )
@@ -172,7 +183,12 @@ fun DeleteScoreDialog(
 ) {
   AlertDialog(
     onDismissRequest = onDismiss,
-    title = { Text("Delete Score?") },
+    title = {
+      Text(
+        text = "Delete score?",
+        style = MaterialTheme.typography.headlineSmall,
+      )
+    },
     text = {
       Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(
@@ -194,12 +210,12 @@ fun DeleteScoreDialog(
           contentColor = MaterialTheme.colorScheme.onError,
         ),
       ) {
-        Text("Delete")
+        Text("Delete", style = MaterialTheme.typography.labelLarge)
       }
     },
     dismissButton = {
       TextButton(onClick = onDismiss) {
-        Text("Cancel")
+        Text("Cancel", style = MaterialTheme.typography.labelLarge)
       }
     },
   )
@@ -226,16 +242,23 @@ fun AddPartDialog(
 
   AlertDialog(
     onDismissRequest = onDismiss,
-    title = { Text("Add Part File") },
+    title = {
+      Text(
+        text = "Add part file",
+        style = MaterialTheme.typography.headlineSmall,
+      )
+    },
     text = {
       Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         OutlinedTextField(
           value = partInput,
           onValueChange = { partInput = it },
-          label = { Text("Part Name (e.g. cello, violin-1)") },
+          label = { Text("Part name (e.g. cello, violin-1)", style = MaterialTheme.typography.bodyMedium) },
           singleLine = true,
           isError = validationError != null,
-          supportingText = validationError?.let { err -> { Text(err) } },
+          supportingText = validationError?.let { err ->
+            { Text(err, style = MaterialTheme.typography.bodySmall) }
+          },
           modifier = Modifier.fillMaxWidth(),
         )
         if (sanitizedPath != null) {
@@ -269,12 +292,12 @@ fun AddPartDialog(
         onClick = { onAddPart(partInput, insertInclude) },
         enabled = canConfirm,
       ) {
-        Text("Add Part")
+        Text("Add part", style = MaterialTheme.typography.labelLarge)
       }
     },
     dismissButton = {
       TextButton(onClick = onDismiss) {
-        Text("Cancel")
+        Text("Cancel", style = MaterialTheme.typography.labelLarge)
       }
     },
   )
@@ -301,16 +324,23 @@ fun RenamePartDialog(
 
   AlertDialog(
     onDismissRequest = onDismiss,
-    title = { Text("Rename Part") },
+    title = {
+      Text(
+        text = "Rename part",
+        style = MaterialTheme.typography.headlineSmall,
+      )
+    },
     text = {
       Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         OutlinedTextField(
           value = partInput,
           onValueChange = { partInput = it },
-          label = { Text("New Part Name") },
+          label = { Text("New part name", style = MaterialTheme.typography.bodyMedium) },
           singleLine = true,
           isError = validationError != null,
-          supportingText = validationError?.let { err -> { Text(err) } },
+          supportingText = validationError?.let { err ->
+            { Text(err, style = MaterialTheme.typography.bodySmall) }
+          },
           modifier = Modifier.fillMaxWidth(),
         )
         if (sanitizedPath != null) {
@@ -327,12 +357,12 @@ fun RenamePartDialog(
         onClick = { onRenamePart(partInput) },
         enabled = canConfirm,
       ) {
-        Text("Rename Part")
+        Text("Rename part", style = MaterialTheme.typography.labelLarge)
       }
     },
     dismissButton = {
       TextButton(onClick = onDismiss) {
-        Text("Cancel")
+        Text("Cancel", style = MaterialTheme.typography.labelLarge)
       }
     },
   )
@@ -349,7 +379,12 @@ fun DeletePartDialog(
 
   AlertDialog(
     onDismissRequest = onDismiss,
-    title = { Text("Delete Part?") },
+    title = {
+      Text(
+        text = "Delete part?",
+        style = MaterialTheme.typography.headlineSmall,
+      )
+    },
     text = {
       Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Text(
@@ -382,12 +417,12 @@ fun DeletePartDialog(
           contentColor = MaterialTheme.colorScheme.onError,
         ),
       ) {
-        Text("Delete Part")
+        Text("Delete part", style = MaterialTheme.typography.labelLarge)
       }
     },
     dismissButton = {
       TextButton(onClick = onDismiss) {
-        Text("Cancel")
+        Text("Cancel", style = MaterialTheme.typography.labelLarge)
       }
     },
   )
@@ -415,9 +450,8 @@ private fun PathPreviewBadge(
       )
       Text(
         text = path,
-        style = MaterialTheme.typography.bodySmall,
+        style = MaterialTheme.typography.labelLarge,
         fontFamily = FontFamily.Monospace,
-        fontWeight = FontWeight.SemiBold,
       )
       if (!helperNote.isNullOrBlank()) {
         Text(

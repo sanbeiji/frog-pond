@@ -34,16 +34,16 @@ class LiveEngravingPreviewTest {
   @Test
   fun selectingSoloInstrumentTemplate_compilesRendersZoomsAndJumpsCaretOnNoteheadTap() {
     // Match the starter template card uniquely via its instrumentation subtitle so repeated runs
-    // with existing saved "Solo Instrument" projects in FrogPondScores remain 100% idempotent.
+    // with existing saved "Solo instrument" projects in FrogPondScores remain 100% idempotent.
     composeTestRule.onNodeWithText(ScoreTemplate.SoloInstrument.instrumentationSummary).performClick()
-    // MVP Create Score dialog lets the user confirm title/composer with live FrogPondScores/<slug> preview.
-    composeTestRule.onNodeWithText("Create Score").assertIsDisplayed().performClick()
-    composeTestRule.onNodeWithText("Edit & Preview Score").performClick()
+    // MVP Create score dialog lets the user confirm title/composer with live FrogPondScores/<slug> preview.
+    composeTestRule.onNodeWithText("Create score").assertIsDisplayed().performClick()
+    composeTestRule.onNodeWithText("Edit & preview score").performClick()
 
-    // MVP UI hides Post-MVP AI & GitHub controls while exposing local Undo/Redo & + Part controls.
+    // MVP UI hides Post-MVP AI & GitHub controls while exposing local Undo/Redo & + Add part controls.
     assertTrue(
-      "Expected AI Compose button hidden in MVP",
-      composeTestRule.onAllNodesWithText("✨ AI Compose").fetchSemanticsNodes().isEmpty(),
+      "Expected AI compose button hidden in MVP",
+      composeTestRule.onAllNodesWithText("✨ AI compose").fetchSemanticsNodes().isEmpty(),
     )
     assertTrue(
       "Expected GitHub Commit button hidden in MVP",
@@ -51,12 +51,12 @@ class LiveEngravingPreviewTest {
     )
     composeTestRule.onNodeWithContentDescription("Undo edit").assertIsDisplayed()
     composeTestRule.onNodeWithContentDescription("Redo edit").assertIsDisplayed()
-    composeTestRule.onNodeWithText("+ Part").assertIsDisplayed()
+    composeTestRule.onNodeWithText("+ Add part").assertIsDisplayed()
 
     // On compact screens, explicitly open the preview pane if it isn't already side-by-side.
-    val expectedDesc = "Engraved Sheet Music PDF for ${ScoreTemplate.SoloInstrument.displayName}"
+    val expectedDesc = "Engraved sheet music PDF for ${ScoreTemplate.SoloInstrument.displayName}"
     if (
-      composeTestRule.onAllNodesWithText("Sheet Music (", substring = true).fetchSemanticsNodes().isEmpty() &&
+      composeTestRule.onAllNodesWithText("Sheet music (", substring = true).fetchSemanticsNodes().isEmpty() &&
       composeTestRule.onAllNodesWithText("▶ Preview PDF & MIDI").fetchSemanticsNodes().isNotEmpty()
     ) {
       composeTestRule.onNodeWithText("▶ Preview PDF & MIDI").performClick()

@@ -258,7 +258,6 @@ fun WorkspaceEditorMainPane(
         Text(
           text = if (isCompactTyping) score.title else "${score.title} (${score.mainFileName})",
           style = if (isCompactTyping) MaterialTheme.typography.titleSmall else MaterialTheme.typography.titleMedium,
-          fontWeight = FontWeight.Bold,
           maxLines = 1,
           overflow = TextOverflow.Ellipsis,
           modifier = Modifier.weight(1f, fill = false),
@@ -281,21 +280,27 @@ fun WorkspaceEditorMainPane(
             onDismissRequest = { scoreMenuExpanded = false },
           ) {
             DropdownMenuItem(
-              text = { Text("Rename Score…") },
+              text = { Text("Rename score…", style = MaterialTheme.typography.bodyLarge) },
               onClick = {
                 scoreMenuExpanded = false
                 onRequestRenameScore()
               },
             )
             DropdownMenuItem(
-              text = { Text("Duplicate Score") },
+              text = { Text("Duplicate score", style = MaterialTheme.typography.bodyLarge) },
               onClick = {
                 scoreMenuExpanded = false
                 onRequestDuplicateScore()
               },
             )
             DropdownMenuItem(
-              text = { Text("Delete Score…", color = MaterialTheme.colorScheme.error) },
+              text = {
+                Text(
+                  text = "Delete score…",
+                  style = MaterialTheme.typography.bodyLarge,
+                  color = MaterialTheme.colorScheme.error,
+                )
+              },
               onClick = {
                 scoreMenuExpanded = false
                 onRequestDeleteScore()
@@ -441,7 +446,10 @@ fun WorkspaceEditorMainPane(
               if (isOnline && geminiConfigured) PointerIcon.Hand else PointerIcon.Default,
             ),
           ) {
-            Text(if (isOnline) "✨ AI Compose" else "✨ AI (Offline)")
+            Text(
+              text = if (isOnline) "✨ AI compose" else "✨ AI (offline)",
+              style = MaterialTheme.typography.labelLarge,
+            )
           }
         }
       }
@@ -519,14 +527,20 @@ fun WorkspaceEditorMainPane(
                 onDismissRequest = { partMenuForPath = null },
               ) {
                 DropdownMenuItem(
-                  text = { Text("Rename Part…") },
+                  text = { Text("Rename part…", style = MaterialTheme.typography.bodyLarge) },
                   onClick = {
                     partMenuForPath = null
                     partToRename = fileName
                   },
                 )
                 DropdownMenuItem(
-                  text = { Text("Delete Part…", color = MaterialTheme.colorScheme.error) },
+                  text = {
+                    Text(
+                      text = "Delete part…",
+                      style = MaterialTheme.typography.bodyLarge,
+                      color = MaterialTheme.colorScheme.error,
+                    )
+                  },
                   onClick = {
                     partMenuForPath = null
                     partToDelete = fileName
@@ -539,7 +553,7 @@ fun WorkspaceEditorMainPane(
 
         AssistChip(
           onClick = { showAddPartDialog = true },
-          label = { Text("+ Part") },
+          label = { Text("+ Add part", style = MaterialTheme.typography.labelLarge) },
           modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
         )
       }
@@ -568,7 +582,7 @@ fun WorkspaceEditorMainPane(
           onClick = { forceShowTouchToolbar = !forceShowTouchToolbar },
           label = {
             Text(
-              if (forceShowTouchToolbar) "Hide Symbol Bar" else "Physical Keyboard Active (Show Symbols)",
+              if (forceShowTouchToolbar) "Hide symbol bar" else "Physical keyboard active (show symbols)",
               style = MaterialTheme.typography.labelSmall,
             )
           },

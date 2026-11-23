@@ -171,12 +171,15 @@ internal fun ScoreLibraryListPane(
       CenterAlignedTopAppBar(
         title = {
           Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Text(stringResource(R.string.app_name))
+            Text(
+              text = stringResource(R.string.app_name),
+              style = MaterialTheme.typography.titleLarge,
+            )
             Text(
               text = if (hasPhysicalKeyboard || isFinePointer) {
-                "Googlebook & Large-Screen Adaptive Mode • Ctrl+N New Score"
+                "Googlebook & large-screen adaptive mode • Ctrl+N new score"
               } else {
-                "Offline-First LilyPond 2.24+ Sheet Music Studio"
+                "Offline-first LilyPond 2.24+ sheet music studio"
               },
               style = MaterialTheme.typography.labelSmall,
             )
@@ -206,9 +209,8 @@ internal fun ScoreLibraryListPane(
           verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
           Text(
-            text = "Starter Templates (Offline Ready)",
+            text = "Starter templates (offline ready)",
             style = MaterialTheme.typography.titleMedium,
-            fontWeight = FontWeight.SemiBold,
           )
           // Non-lazy adaptive 6-item Grid using Compose 1.13 ExperimentalGridApi
           Grid(
@@ -244,8 +246,7 @@ internal fun ScoreLibraryListPane(
                 ) {
                   Text(
                     text = template.displayName,
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.Bold,
+                    style = MaterialTheme.typography.titleSmall,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                   )
@@ -262,9 +263,8 @@ internal fun ScoreLibraryListPane(
           }
           Spacer(modifier = Modifier.height(8.dp))
           Text(
-            text = "FrogPondScores Local Projects",
+            text = "FrogPondScores local projects",
             style = MaterialTheme.typography.titleMedium,
-            fontWeight = FontWeight.SemiBold,
           )
         }
       }
@@ -292,7 +292,6 @@ internal fun ScoreLibraryListPane(
               Text(
                 text = score.title,
                 style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f),
@@ -325,21 +324,27 @@ internal fun ScoreLibraryListPane(
                   onDismissRequest = { cardMenuExpanded = false },
                 ) {
                   DropdownMenuItem(
-                    text = { Text("Rename…") },
+                    text = { Text("Rename…", style = MaterialTheme.typography.bodyLarge) },
                     onClick = {
                       cardMenuExpanded = false
                       onRenameScore(score)
                     },
                   )
                   DropdownMenuItem(
-                    text = { Text("Duplicate") },
+                    text = { Text("Duplicate", style = MaterialTheme.typography.bodyLarge) },
                     onClick = {
                       cardMenuExpanded = false
                       onDuplicateScore(score)
                     },
                   )
                   DropdownMenuItem(
-                    text = { Text("Delete…", color = MaterialTheme.colorScheme.error) },
+                    text = {
+                      Text(
+                        text = "Delete…",
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = MaterialTheme.colorScheme.error,
+                      )
+                    },
                     onClick = {
                       cardMenuExpanded = false
                       onDeleteScore(score)
@@ -376,14 +381,14 @@ internal fun ScoreLibraryListPane(
                 onClick = { onOpenWorkspace(score.id) },
                 modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
               ) {
-                Text("Open Editor")
+                Text("Open editor", style = MaterialTheme.typography.labelLarge)
               }
               OutlinedButton(
                 onClick = { onSelectScoreDetail(score.id) },
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
                 modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
               ) {
-                Text("Project Files")
+                Text("Project files", style = MaterialTheme.typography.labelLarge)
               }
             }
           }
@@ -422,7 +427,7 @@ fun EmptyScoreDetailPlaceholder(
         onClick = { onCreateFromTemplate(ScoreTemplate.SoloPlusPiano) },
         modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
       ) {
-        Text("New Solo + Piano Score (Ctrl+N)")
+        Text("New solo + piano score (Ctrl+N)", style = MaterialTheme.typography.labelLarge)
       }
     }
   }
@@ -464,7 +469,6 @@ fun ScoreOverviewDetailPane(
     Text(
       text = score.title,
       style = MaterialTheme.typography.headlineSmall,
-      fontWeight = FontWeight.Bold,
     )
     Text(
       text = "Composer: ${score.composer} • Template: ${score.template.displayName}",
@@ -476,18 +480,33 @@ fun ScoreOverviewDetailPane(
         verticalArrangement = Arrangement.spacedBy(4.dp),
       ) {
         Text(
-          text = "Local Project Folder (FrogPondScores/${score.slug}/)",
-          style = MaterialTheme.typography.labelLarge,
-          fontWeight = FontWeight.SemiBold,
+          text = "Local project folder (FrogPondScores/${score.slug}/)",
+          style = MaterialTheme.typography.titleSmall,
         )
-        Text("├── ${score.mainFileName} (main entry point)", fontFamily = FontFamily.Monospace)
+        Text(
+          text = "├── ${score.mainFileName} (main entry point)",
+          style = MaterialTheme.typography.bodySmall,
+          fontFamily = FontFamily.Monospace,
+        )
         if (score.partFiles.isNotEmpty()) {
           score.partFiles.keys.sorted().forEach { partPath ->
-            Text("├── $partPath (via \\include)", fontFamily = FontFamily.Monospace)
+            Text(
+              text = "├── $partPath (via \\include)",
+              style = MaterialTheme.typography.bodySmall,
+              fontFamily = FontFamily.Monospace,
+            )
           }
         }
-        Text("├── ${score.slug}.pdf (Cairo PDF output)", fontFamily = FontFamily.Monospace)
-        Text("└── ${score.slug}.midi (MIDI synthesis output)", fontFamily = FontFamily.Monospace)
+        Text(
+          text = "├── ${score.slug}.pdf (Cairo PDF output)",
+          style = MaterialTheme.typography.bodySmall,
+          fontFamily = FontFamily.Monospace,
+        )
+        Text(
+          text = "└── ${score.slug}.midi (MIDI synthesis output)",
+          style = MaterialTheme.typography.bodySmall,
+          fontFamily = FontFamily.Monospace,
+        )
       }
     }
     FlexBox(
@@ -502,25 +521,29 @@ fun ScoreOverviewDetailPane(
         onClick = onOpenInWorkspace,
         modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
       ) {
-        Text("Edit & Preview Score")
+        Text("Edit & preview score", style = MaterialTheme.typography.labelLarge)
       }
       OutlinedButton(
         onClick = onRenameScore,
         modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
       ) {
-        Text("Rename")
+        Text("Rename", style = MaterialTheme.typography.labelLarge)
       }
       OutlinedButton(
         onClick = onDuplicateScore,
         modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
       ) {
-        Text("Duplicate")
+        Text("Duplicate", style = MaterialTheme.typography.labelLarge)
       }
       OutlinedButton(
         onClick = onDeleteScore,
         modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
       ) {
-        Text("Delete", color = MaterialTheme.colorScheme.error)
+        Text(
+          text = "Delete",
+          style = MaterialTheme.typography.labelLarge,
+          color = MaterialTheme.colorScheme.error,
+        )
       }
       if (FrogPondFeatureFlags.enableCloudSync) {
         OutlinedButton(
@@ -531,22 +554,22 @@ fun ScoreOverviewDetailPane(
           ),
         ) {
           Text(
-            if (!isOnline) {
-              "GitHub Sync (Offline)"
+            text = if (!isOnline) {
+              "GitHub sync (offline)"
             } else if (score.isSyncedToGitHub) {
               "Synced (${score.lastGitHubCommitSha})"
             } else {
               "Commit to FrogPondScores"
             },
+            style = MaterialTheme.typography.labelLarge,
           )
         }
       }
     }
     HorizontalDivider()
     Text(
-      text = "LilyPond Source Preview",
-      style = MaterialTheme.typography.labelLarge,
-      fontWeight = FontWeight.SemiBold,
+      text = "LilyPond source preview",
+      style = MaterialTheme.typography.titleSmall,
     )
     Surface(
       shape = RoundedCornerShape(8.dp),
@@ -677,9 +700,8 @@ fun SheetMusicPreviewSupportingPane(
         ) {
           Column(modifier = Modifier.flex { grow(1f) }) {
             Text(
-              text = "Sheet Music (${score.slug}.pdf)",
+              text = "Sheet music (${score.slug}.pdf)",
               style = MaterialTheme.typography.titleSmall,
-              fontWeight = FontWeight.Bold,
             )
             Text(
               text = if (score.lastCompiledEpochMs == 0L) {
@@ -715,21 +737,21 @@ fun SheetMusicPreviewSupportingPane(
               onDismissRequest = { exportMenuExpanded = false },
             ) {
               DropdownMenuItem(
-                text = { Text("Save Clean PDF (no Point-and-Click)…") },
+                text = { Text("Save clean PDF (no point-and-click)…", style = MaterialTheme.typography.bodyLarge) },
                 onClick = {
                   exportMenuExpanded = false
                   onExportCleanPdf()
                 },
               )
               DropdownMenuItem(
-                text = { Text("Save MIDI (.midi)…") },
+                text = { Text("Save MIDI (.midi)…", style = MaterialTheme.typography.bodyLarge) },
                 onClick = {
                   exportMenuExpanded = false
                   onExportMidi()
                 },
               )
               DropdownMenuItem(
-                text = { Text("Share Clean PDF…") },
+                text = { Text("Share clean PDF…", style = MaterialTheme.typography.bodyLarge) },
                 onClick = {
                   exportMenuExpanded = false
                   onShareCleanPdf()
@@ -874,7 +896,6 @@ private fun EngravedScoreCanvasFallback(
       text = score.title,
       style = MaterialTheme.typography.titleLarge,
       color = Color.Black,
-      fontWeight = FontWeight.Bold,
     )
     Text(
       text = score.composer,
@@ -966,25 +987,24 @@ fun AiAssistantExtraPane(
       verticalAlignment = Alignment.CenterVertically,
     ) {
       Text(
-        text = "Gemini Composition Assistant",
+        text = "Gemini composition assistant",
         style = MaterialTheme.typography.titleMedium,
-        fontWeight = FontWeight.Bold,
       )
       OutlinedButton(
         onClick = onClosePane,
         modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
       ) {
-        Text("Close (Esc)")
+        Text("Close (Esc)", style = MaterialTheme.typography.labelLarge)
       }
     }
 
     Text(
-      text = "Preset Composition Workflows:",
+      text = "Preset composition workflows",
       style = MaterialTheme.typography.labelMedium,
     )
     AssistChip(
       onClick = { promptText = "Harmonize lines 32-34 up a third" },
-      label = { Text("1. Harmonize lines 32–34 up a third") },
+      label = { Text("1. Harmonize lines 32–34 up a third", style = MaterialTheme.typography.labelLarge) },
       enabled = isOnline && geminiConfigured,
       modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
     )
@@ -993,7 +1013,7 @@ fun AiAssistantExtraPane(
         promptText =
           "Given this melody and ground bass in the soprano and bass parts, fill in counterpoint for the tenor and alto parts."
       },
-      label = { Text("2. Fill in alto & tenor counterpoint") },
+      label = { Text("2. Fill in alto & tenor counterpoint", style = MaterialTheme.typography.labelLarge) },
       enabled = isOnline && geminiConfigured,
       modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
     )
@@ -1002,7 +1022,7 @@ fun AiAssistantExtraPane(
         promptText =
           "Orchestrate this score (PDF, LilyPond) for string quintet (2 violins, viola, cello, double bass)"
       },
-      label = { Text("3. Orchestrate score for String Quintet") },
+      label = { Text("3. Orchestrate score for string quintet", style = MaterialTheme.typography.labelLarge) },
       enabled = isOnline && geminiConfigured,
       modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
     )
@@ -1011,7 +1031,7 @@ fun AiAssistantExtraPane(
       value = promptText,
       onValueChange = { promptText = it },
       enabled = isOnline && geminiConfigured,
-      label = { Text("AI Composition Prompt") },
+      label = { Text("AI composition prompt", style = MaterialTheme.typography.bodyMedium) },
       modifier = Modifier
         .fillMaxWidth()
         .pointerHoverIcon(PointerIcon.Text),
@@ -1027,7 +1047,7 @@ fun AiAssistantExtraPane(
       enabled = isOnline && geminiConfigured && promptText.isNotBlank(),
       modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
     ) {
-      Text("Generate & Verify Candidate Score")
+      Text("Generate & verify candidate score", style = MaterialTheme.typography.labelLarge)
     }
 
     Text(
@@ -1043,9 +1063,8 @@ fun AiAssistantExtraPane(
           verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
           Text(
-            text = "Candidate Diff Preview (Non-Destructive)",
+            text = "Candidate diff preview (non-destructive)",
             style = MaterialTheme.typography.titleSmall,
-            fontWeight = FontWeight.Bold,
           )
           Text(
             text = candidate.takeLast(240),
@@ -1060,13 +1079,13 @@ fun AiAssistantExtraPane(
               },
               modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
             ) {
-              Text("Accept Diff")
+              Text("Accept diff", style = MaterialTheme.typography.labelLarge)
             }
             OutlinedButton(
               onClick = { candidateDiffSource = null },
               modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
             ) {
-              Text("Reject")
+              Text("Reject", style = MaterialTheme.typography.labelLarge)
             }
           }
         }
@@ -1104,9 +1123,8 @@ fun SettingsPane(
     verticalArrangement = Arrangement.spacedBy(16.dp),
   ) {
     Text(
-      text = "FrogPond Local Studio Settings",
+      text = "Local studio settings",
       style = MaterialTheme.typography.headlineSmall,
-      fontWeight = FontWeight.Bold,
     )
 
     OutlinedCard(modifier = Modifier.fillMaxWidth()) {
@@ -1114,16 +1132,22 @@ fun SettingsPane(
         modifier = Modifier.padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
       ) {
-        Text("LilyPond Code Editor", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+        Text(
+          text = "LilyPond code editor",
+          style = MaterialTheme.typography.titleSmall,
+        )
         Row(
           modifier = Modifier.fillMaxWidth(),
           horizontalArrangement = Arrangement.SpaceBetween,
           verticalAlignment = Alignment.CenterVertically,
         ) {
           Column(modifier = Modifier.weight(1f)) {
-            Text("Smart Auto-Indent on Enter", fontWeight = FontWeight.Medium)
             Text(
-              "Preserves leading indentation, indents after { and <<, and expands {|} / <<|>> blocks.",
+              text = "Smart auto-indent on Enter",
+              style = MaterialTheme.typography.bodyLarge,
+            )
+            Text(
+              text = "Preserves leading indentation, indents after { and <<, and expands {|} / <<|>> blocks.",
               style = MaterialTheme.typography.bodySmall,
               color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -1141,9 +1165,12 @@ fun SettingsPane(
           verticalAlignment = Alignment.CenterVertically,
         ) {
           Column(modifier = Modifier.weight(1f)) {
-            Text("Auto-Close Pairs ({ }, < >, << >>, \" \")", fontWeight = FontWeight.Medium)
             Text(
-              "Automatically closes brackets, chords, simultaneous staves, and quotes without interfering with \\< hairpins.",
+              text = "Auto-close pairs ({ }, < >, << >>, \" \")",
+              style = MaterialTheme.typography.bodyLarge,
+            )
+            Text(
+              text = "Automatically closes brackets, chords, simultaneous staves, and quotes without interfering with \\< hairpins.",
               style = MaterialTheme.typography.bodySmall,
               color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -1162,7 +1189,10 @@ fun SettingsPane(
         modifier = Modifier.padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
       ) {
-        Text("Local Storage & System Files App", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+        Text(
+          text = "Local storage & system Files app",
+          style = MaterialTheme.typography.titleSmall,
+        )
         Text(
           text = scoresRootPath ?: "filesDir/FrogPondScores",
           style = MaterialTheme.typography.bodySmall,
@@ -1177,7 +1207,7 @@ fun SettingsPane(
           onClick = onRefreshScoresFromDisk,
           modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
         ) {
-          Text("Refresh Scores from Disk")
+          Text("Refresh scores from disk", style = MaterialTheme.typography.labelLarge)
         }
       }
     }
@@ -1187,7 +1217,10 @@ fun SettingsPane(
         modifier = Modifier.padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp),
       ) {
-        Text("Native Engraving Engine (100% Offline)", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+        Text(
+          text = "Native engraving engine (100% offline)",
+          style = MaterialTheme.typography.titleSmall,
+        )
         Text(
           text = "GNU LilyPond 2.24.4 (-dbackend=cairo) • GNU Guile 3.0.11 • Cairo 1.18.4 • Emmentaler fonts",
           style = MaterialTheme.typography.bodySmall,
@@ -1213,9 +1246,12 @@ fun SettingsPane(
             verticalAlignment = Alignment.CenterVertically,
           ) {
             Column(modifier = Modifier.weight(1f)) {
-              Text("Network Connectivity Simulation", fontWeight = FontWeight.SemiBold)
               Text(
-                "Offline mode disables cloud features while preserving 100% local compile & MIDI parity.",
+                text = "Network connectivity simulation",
+                style = MaterialTheme.typography.titleSmall,
+              )
+              Text(
+                text = "Offline mode disables cloud features while preserving 100% local compile & MIDI parity.",
                 style = MaterialTheme.typography.bodySmall,
               )
             }
@@ -1240,7 +1276,10 @@ fun SettingsPane(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
           ) {
-            Text("Gemini API Integration (Optional BYOK)", fontWeight = FontWeight.SemiBold)
+            Text(
+              text = "Gemini API integration (optional BYOK)",
+              style = MaterialTheme.typography.titleSmall,
+            )
             Switch(
               checked = geminiConfigured,
               onCheckedChange = onGeminiConfiguredToggle,
@@ -1251,7 +1290,7 @@ fun SettingsPane(
             value = geminiKeyInput,
             onValueChange = { geminiKeyInput = it },
             enabled = geminiConfigured,
-            label = { Text("Gemini API Key (Encrypted in Android Keystore)") },
+            label = { Text("Gemini API key (encrypted in Android Keystore)", style = MaterialTheme.typography.bodyMedium) },
             modifier = Modifier.fillMaxWidth(),
           )
         }
@@ -1269,7 +1308,10 @@ fun SettingsPane(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
           ) {
-            Text("GitHub Cloud Sync (OAuth Device Flow)", fontWeight = FontWeight.SemiBold)
+            Text(
+              text = "GitHub cloud sync (OAuth device flow)",
+              style = MaterialTheme.typography.titleSmall,
+            )
             Switch(
               checked = gitHubConnected,
               onCheckedChange = onGitHubConnectedToggle,
@@ -1280,7 +1322,7 @@ fun SettingsPane(
             value = githubRepoName,
             onValueChange = { githubRepoName = it },
             enabled = gitHubConnected,
-            label = { Text("Target GitHub Repository (commits to main)") },
+            label = { Text("Target GitHub repository (commits to main)", style = MaterialTheme.typography.bodyMedium) },
             modifier = Modifier.fillMaxWidth(),
           )
         }

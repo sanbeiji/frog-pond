@@ -12,7 +12,7 @@ enum class ScoreTemplate(
 ) {
   Blank(
     id = "blank",
-    displayName = "Blank Score",
+    displayName = "Blank score",
     instrumentationSummary = "Minimal LilyPond 2.24+ skeleton",
     defaultSlug = "untitled-score",
     starterLilyPondCode = """
@@ -37,7 +37,7 @@ enum class ScoreTemplate(
   ),
   SoloInstrument(
     id = "solo-instrument",
-    displayName = "Solo Instrument",
+    displayName = "Solo instrument",
     instrumentationSummary = "Single melody staff with dynamics & tempo",
     defaultSlug = "solo-etude",
     starterLilyPondCode = """
@@ -67,8 +67,8 @@ enum class ScoreTemplate(
   ),
   SoloPlusPiano(
     id = "solo-plus-piano",
-    displayName = "Solo Instrument + Piano",
-    instrumentationSummary = "Solo staff accompanied by Piano Grand Staff",
+    displayName = "Solo instrument + piano",
+    instrumentationSummary = "Solo staff accompanied by piano grand staff",
     defaultSlug = "romanza-solo-piano",
     starterLilyPondCode = """
       \version "2.24.0"
@@ -115,7 +115,7 @@ enum class ScoreTemplate(
   ),
   PianoGrandStaff(
     id = "piano-grand-staff",
-    displayName = "Piano Grand Staff",
+    displayName = "Piano grand staff",
     instrumentationSummary = "Treble & bass PianoStaff with pedaling",
     defaultSlug = "nocturne-sketch",
     starterLilyPondCode = """
@@ -154,8 +154,8 @@ enum class ScoreTemplate(
   ),
   SatbChoir(
     id = "satb-choir",
-    displayName = "SATB Choir",
-    instrumentationSummary = "Soprano, Alto, Tenor, Bass ChoirStaff",
+    displayName = "SATB choir",
+    instrumentationSummary = "Soprano, alto, tenor, bass ChoirStaff",
     defaultSlug = "choral-prelude",
     starterLilyPondCode = """
       \version "2.24.0"
@@ -196,8 +196,8 @@ enum class ScoreTemplate(
   ),
   StringQuintet(
     id = "string-quintet",
-    displayName = "String Quartet / Quintet",
-    instrumentationSummary = "2 Violins, Viola, Cello & Double Bass",
+    displayName = "String quartet / quintet",
+    instrumentationSummary = "2 violins, viola, cello & double bass",
     defaultSlug = "string-quintet-op1",
     starterLilyPondCode = """
       \version "2.24.0"
