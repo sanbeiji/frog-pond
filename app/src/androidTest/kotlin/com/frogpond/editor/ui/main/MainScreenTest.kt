@@ -51,4 +51,14 @@ class MainScreenTest {
     composeTestRule.onNodeWithText("Starter templates").performClick()
     composeTestRule.onNodeWithText(ScoreTemplate.Blank.displayName).assertExists()
   }
+
+  @Test
+  fun localProjectsCanBeHiddenAndShown() {
+    val firstScoreTitle = scores.first().title
+    composeTestRule.onNodeWithText(firstScoreTitle).assertExists()
+    composeTestRule.onNodeWithText("Local projects").performClick()
+    composeTestRule.onNodeWithText(firstScoreTitle).assertDoesNotExist()
+    composeTestRule.onNodeWithText("Local projects").performClick()
+    composeTestRule.onNodeWithText(firstScoreTitle).assertExists()
+  }
 }

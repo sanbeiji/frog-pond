@@ -153,6 +153,7 @@ internal fun ScoreLibraryListPane(
 ) {
   val gridState = rememberLazyGridState()
   var showStarterTemplates by rememberSaveable { mutableStateOf(initiallyShowTemplates || scores.isEmpty()) }
+  var showLocalProjects by rememberSaveable { mutableStateOf(true) }
 
   // Automatically reveal starter templates if all saved scores are deleted from the filesystem.
   LaunchedEffect(scores.isEmpty()) {
@@ -234,14 +235,25 @@ internal fun ScoreLibraryListPane(
           }
         }
         Spacer(modifier = Modifier.height(4.dp))
-        Text(
-          text = "FrogPondScores local projects",
-          style = MaterialTheme.typography.titleMedium,
+        CollapsibleSectionHeader(
+          title = "Local projects",
+          expanded = showLocalProjects,
+          onToggle = { showLocalProjects = !showLocalProjects },
         )
       }
     }
 
-      items(scores, key = { it.id }) { score ->
+    if (showLocalProjects) {
+      if (scores.isEmpty()) {
+        item(span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) }) {
+          Text(
+            text = "No saved projects yet — choose a starter template above to create one.",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+          )
+        }
+      } else {
+        items(scores, key = { it.id }) { score ->
         var cardMenuExpanded by remember(score.id) { mutableStateOf(false) }
         Card(
           modifier = Modifier
@@ -366,6 +378,8 @@ internal fun ScoreLibraryListPane(
           }
         }
       }
+      }
+    }
   }
 }
 
