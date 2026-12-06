@@ -7,12 +7,18 @@ import androidx.compose.ui.ExperimentalComposeUiApi
 import com.frogpond.compiler.LilyPondCompilerService
 import com.frogpond.editor.data.DefaultDataRepository
 import com.frogpond.editor.data.ScoreStorage
+import com.frogpond.editor.data.SharedPreferencesKeyValueStore
+import com.frogpond.editor.data.UserPreferencesRepository
 import com.frogpond.editor.storage.FrogPondDocumentPaths
 import com.frogpond.editor.storage.FrogPondDocumentsProvider
 import java.util.concurrent.Executors
 
 class FrogPondApplication : Application() {
   private val reloadExecutor = Executors.newSingleThreadExecutor()
+
+  val userPreferences: UserPreferencesRepository by lazy {
+    UserPreferencesRepository(SharedPreferencesKeyValueStore(applicationContext))
+  }
 
   val compilerService: LilyPondCompilerService by lazy {
     LilyPondCompilerService(context = applicationContext)

@@ -45,31 +45,27 @@ Building a responsive, self-contained LilyPond IDE on modern Android presents se
 
 ### 1. Turnkey Bundled Toolchain & `W^X`-Compliant Subprocess Compiler (`:lilypond-compiler`)
 
-- **Proven Cross-Compilation Recipes + Ghostscript-Free Cairo Backend:** Instead of reinventing Android Bionic patches from scratch or requiring users to install Termux, FrogPond adapts the proven `termux-packages` NDK cross-compilation approach (`docker/lilypond-ndk/Dockerfile`) paired with LilyPond 2.24+'s **Cairo backend (`-dbackend=cairo`)**. Emitting vector PDFs directly through Cairo eliminates Ghostscript completely, keeping single-APK bundling lean and self-contained.
-- **Relocatable Runtime Asset Unpacker & Staged Binary Slot:** APK `assets/lilypond-runtime.tar.gz` bundles the runtime `.scm` scripts, `.ly` declarations, `fonts.conf`, and Emmentaler font assets, unpacking once per version into `filesDir/lilypond-runtime/` (with canonical-path zip-slip checks) and wiring `LILYPOND_DATADIR`, `GUILE_LOAD_PATH`, `FONTCONFIG_FILE`, and `LD_LIBRARY_PATH` dynamically at compile time. Establishing this turnkey APK packaging, path relocation, and subprocess contract first—currently backed by a fast, zero-dependency C++17 Cairo-compatible native driver (`lilypond_cairo_driver.cpp` & `scripts/build-lilypond-ndk.sh`, ~512 KB stripped per ABI)—lets the full upstream GNU LilyPond + Guile/Cairo/Pango NDK build drop into the exact same binary slot without changing the app architecture. The current native driver resolves `\include` hierarchies (up to depth 8), validates `{ }` / `<< >>` balance and `\version` headers, parses `\relative` pitches, accidentals (`is`/`es`), durations, dots, ties, clefs, and time signatures, and emits:
-  1. **Vector PDF 1.4 sheet music** (`<slug>.pdf`) with engraved staves, clefs, ledger lines, noteheads, stems, flags, barlines, and headers.
-  2. **Multi-track Standard MIDI Files** (`<slug>.midi`, Format 0/1, 480 TPQN) with automatic General MIDI program assignment (Piano, Violin, Viola, Cello, Contrabass, Choir Aahs).
-  3. **Structured Diagnostics** on `stderr` (`file:line:col: error|warning: message`), parsed by `LilyPondCompilerService` into `NativeCompilerDiagnostic` models.
-- **`W^X`-Compliant Executable Packaging as `liblilypond.so`:** Both `:app` and `:lilypond-compiler` configure `packaging.jniLibs.useLegacyPackaging = true` and `android:extractNativeLibs="true"` in `AndroidManifest.xml`. Prebuilt stripped binaries for `arm64-v8a` and `x86_64` are shipped as `liblilypond.so`, which Android extracts to `applicationInfo.nativeLibraryDir` with `+x` permissions.
-- **Process-Isolated Execution (`LilyPondCompilerService`):** Each compilation runs in a short-lived child process via `ProcessBuilder` with its working directory set to `filesDir/FrogPondScores/<score-slug>/`. When the process exits—or is terminated by `destroyForcibly()` after the 15-second timeout—the Linux kernel reclaims 100% of its native heap memory (`0 MB` idle compiler footprint).
+- **Real Upstream GNU LilyPond 2.24.4 + Guile 3.0.11 + Cairo 1.18.4 (`arm64-v8a`):** Built via `scripts/lilypond-android/` and `.github/workflows/lilypond-android.yml` against Android NDK r27c with `--enable-cairo-backend` and static dependency linking. Emitting vector PDFs directly through Cairo eliminates Ghostscript completely (`19.79 MiB` APK payload). *(An `x86_64` NDK build is queued in Post-MVP Phase 3, while host JVM tests use a fixture stand-in under `lilypond-compiler/src/test/fixtures/standin/`.)*
+- **Relocatable Runtime Asset Unpacker:** APK `assets/lilypond-runtime.tgz` bundles Emmentaler `.otf` notation fonts, base text fonts, LilyPond `.scm`/`.ly` runtime scripts, precompiled Guile `.go` bytecode, and `fonts.conf`, unpacking once per version into `filesDir/lilypond-runtime/` (preserving tar `mtime`s with canonical-path zip-slip checks) and wiring `LILYPOND_DATADIR`, `LILYPOND_LIBDIR`, `GUILE_LOAD_PATH`, `GUILE_LOAD_COMPILED_PATH`, `FONTCONFIG_FILE`, and `FONTCONFIG_PATH` dynamically.
+- **`W^X`-Compliant Executable Packaging as `liblilypond.so`:** Both `:app` and `:lilypond-compiler` configure `packaging.jniLibs.useLegacyPackaging = true` and `android:extractNativeLibs="true"` in `AndroidManifest.xml`, so Android extracts `liblilypond.so` (16 KB ELF page-aligned) to `applicationInfo.nativeLibraryDir` with `+x` permissions.
+- **Process-Isolated Execution (`LilyPondCompilerService`):** Each compilation runs in a short-lived child process via `ProcessBuilder` with its working directory set to `filesDir/FrogPondScores/<score-slug>/`, combined log redirection, and a 15-second runaway timeout (`0 MB` idle compiler memory). Structured `stderr` diagnostics (`file:line:col: error|warning: message`) map directly to inline editor underlines and clickable diagnostic jumps.
 
-### 2. Interactive Point-and-Click Preview & In-App MIDI Transport
+### 2. Interactive Point-and-Click 2D Preview & In-App MIDI Transport
 
 - **Dual Annotation & Hygiene Modes:**
-  - In preview mode (`-dpoint-and-click`), the native compiler embeds standard PDF `/Annot /Subtype /Link` objects (`textedit://file.ly:line:col:col`) and writes normalized notehead bounding boxes to `<slug>.notes.tsv`.
-  - In clean export mode (`-dno-point-and-click`), `/Annots` link dictionaries and `.notes.tsv` are omitted so exported scores contain zero `textedit://` metadata.
-- **High-DPI Rendering & Hit-Testing (`SheetMusicPreviewSupportingPane`):** Renders the compiled PDF via Android's `PdfRenderer` at 2x display resolution with a Compose `Canvas` overlay that highlights the active notehead and maps tap coordinates (`detectTapGestures`) to the nearest `ScoreNoteBox`, jumping the editor cursor to the exact line and column. Before the first native render completes, `EngravedScoreCanvasFallback` provides an interactive vector fallback.
-- **Lifecycle-Scoped MIDI Player:** Binds an Android `MediaPlayer` (`DisposableEffect`) to the compiled `<slug>.midi` file with play/pause, rewind, elapsed/total time display, and scrub-seeking.
+  - In preview mode (`-dpoint-and-click`), LilyPond emits `textedit://file.ly:line:char:col` PDF link annotations (including Cairo 1.18 `FlateDecode` `/ObjStm` streams), parsed by `PdfPointAndClickParser` into exact 1-based cursor jumps.
+  - In clean export mode (`-dno-point-and-click`), `/Annots` link dictionaries are omitted so exported PDFs contain zero `textedit://` metadata.
+- **2D Zoom/Pan, Fit Page & Dark-Mode Paper Inversion (`PdfScorePreview.kt`, `PdfViewportMath.kt`):** Renders compiled multi-page PDFs via Android's `PdfRenderer` backed by a `48 MiB` bounded `LruCache`, supporting `50%–300%` pinch/button zoom anchored around the focal point, **Fit page**, free 2D drag panning, mouse-wheel scrolling, and optional **Invert sheet music in dark mode** charcoal paper rendering. `PdfHitTester` resolves taps to the tightest notehead bounding box under any zoom/pan offset.
+- **Lifecycle-Scoped MIDI Player:** Binds an Android `MediaPlayer` (`DisposableEffect`) to the compiled `<score-slug>.midi` file with play/pause, rewind, elapsed/total time display, and scrub-seeking.
 
-### 3. Adaptive Navigation 3 Scenes & Compose 1.13 Primitives (`:app`)
+### 3. Adaptive Navigation 3 Scenes, Resizable Workspace & Dark Mode (`:app`)
 
-- **Custom Multi-Pane Scene Strategies (`Navigation.kt`):** Built on `androidx.navigation3` (`NavDisplay` + `NavigationSuiteScaffold`) using two custom `SceneStrategy` implementations that avoid sharing a single `SeekableTransitionState` across scenes:
-  - **`FrogPondListDetailSceneStrategy`:** Displays the Score Library (`44%`) and Project Overview (`56%`) side-by-side when window width reaches `WIDTH_DP_MEDIUM_LOWER_BOUND` (`600.dp`), with an empty-state template launcher when no score is selected.
-  - **`FrogPondWorkspaceSceneStrategy`:** Dynamically proportions the Code Editor, Sheet Music Preview, and AI Assistant panes (`50% / 50%` for two panes; `38% / 34% / 28%` when all three panes are open). Rotating or unfolding to a wide window automatically attaches the Preview supporting pane, and pressing `Back`/`Esc` closes the AI extra pane first before exiting the workspace.
-- **Compose 1.13 `MediaQuery`, `Grid`, & `FlexBox`:**
-  - `FrogPondApplication` enables `ComposeUiFlags.isMediaQueryIntegrationEnabled = true`.
-  - `mediaQuery` inspects `UiMediaScope.KeyboardKind.Physical` and `PointerPrecision.Fine` to update contextual shortcut hints, set pointer hover icons (`Hand`, `Text`, `Crosshair`), and automatically hide the touch **Quick-Symbol Toolbar** (`\`, `{`, `}`, `<`, `>`, `'`, `,`, `|`, `~`, `[`, `]`, `\relative`, `\score`, `4`, `8`, `16`) when a physical keyboard is connected (with a manual toggle chip).
-  - Compose 1.13's non-lazy `Grid` adapts the 6 offline starter templates between `2x3` (`< 800.dp`) and `3x2` (`>= 800.dp`), while `FlexBox` handles wrapping workspace action bars and multi-file (`parts/*.ly`) chip strips.
+- **Custom Multi-Pane Scene Strategies (`Navigation.kt`):** Built on `androidx.navigation3` (`NavDisplay` + `NavigationSuiteScaffold`) using two custom `SceneStrategy` implementations:
+  - **`FrogPondListDetailSceneStrategy`:** Displays the Score Library (`44%`) and Project Overview (`56%`) side-by-side when window width reaches `WIDTH_DP_MEDIUM_LOWER_BOUND` (`600.dp`).
+  - **`FrogPondWorkspaceSceneStrategy`:** On wide screens, hides the permanent `NavigationRail` inside the Workspace in favor of a top-left `☰` **`ModalNavigationDrawer`** (`Esc` / scrim dismissible) to reclaim full horizontal space, and pairs the editor and PDF preview with a **`ResizableSplitDivider`** (`25%–75%` and `>= 260 dp` per pane, double-tap to snap back to `50/50`, ratio persisted across restarts).
+- **Compact Workspace Chrome & Progressive Overflow (`WorkspaceEditorPane.kt`, `MainScreen.kt`):** Uses a slim 2-row top header + bottom IDE status footer (`Ln X, Col Y` + save status) on the editor and a single-row header on the PDF preview; secondary controls (Undo/Redo, `Fit`, zoom buttons) automatically fold into `⋮` as a pane narrows so headers never wrap onto extra lines.
+- **Persisted User Preferences & Dark Mode (`UserPreferences.kt`, `MainActivity.kt`):** Persists **System / Light / Dark** appearance (syncing edge-to-edge system bar icon contrast), **Invert sheet music in dark mode**, editor ergonomics toggles (smart auto-indent & auto-closing pairs), and the tablet split ratio.
+- **Compose 1.13 `MediaQuery`, `Grid`, & `FlexBox`:** `mediaQuery` inspects `KeyboardKind.Physical` and `PointerPrecision.Fine` to adapt pointer hover cursors and swap the touch **Quick-Symbol Toolbar** for a compact `⌨ {}` toggle chip when a physical keyboard is attached.
 
 | Shortcut | Action |
 | :--- | :--- |
@@ -95,14 +91,14 @@ Scores follow a consistent `FrogPondScores/<score-slug>/` directory convention (
 
 ## Implementation Status & Roadmap
 
-FrogPond is structured as a 6-phase engineering plan (see [`plans/frogpond-design-plan.md`](plans/frogpond-design-plan.md)):
+FrogPond has completed its **Local-First MVP** and **Workspace UI Polish**, and is now moving into the Post-MVP roadmap (see [`plans/frogpond-design-plan.md`](plans/frogpond-design-plan.md) and [`plans/2026-12-06-workspace-ui-polish-plan.md`](plans/2026-12-06-workspace-ui-polish-plan.md)):
 
-- **Phase 1 — Project Scaffolding & Adaptive Googlebook UI (Implemented):** Multi-module Gradle setup (`:app`, `:lilypond-compiler`), Navigation 3 custom multi-pane scenes, `NavigationSuiteScaffold`, Compose 1.13 `MediaQuery`/`Grid`/`FlexBox` layouts, hardware keyboard shortcuts, pointer hover states, and all 6 starter templates.
-- **Phase 2 — Native LilyPond Subprocess Pipeline & Cairo Driver (Implemented):** `W^X`-compliant `liblilypond.so` packaging (`arm64-v8a` & `x86_64`), runtime `.tar.gz` asset extraction, isolated `ProcessBuilder` runner with 15s timeout (`LilyPondCompilerService`), standalone C++17 vector PDF 1.4 + Standard MIDI compiler (`lilypond_cairo_driver.cpp`) with Point-and-Click annotations and `-dno-point-and-click` hygiene, and Dockerized NDK cross-build scaffolding (`docker/lilypond-ndk/Dockerfile`).
-- **Phase 3 — Full Upstream LilyPond Cross-Build & Rich Editor Ergonomics (In Progress / Planned):** Complete upstream GNU LilyPond 2.24.4 + Guile/Cairo/Pango NDK build inside `docker/lilypond-ndk` (plugging into the existing `LilyPondCompilerService` binary contract), persistent disk-backed `1,000 ms` debounced auto-save, incremental LilyPond syntax highlighting, inline error underlines, and editable `parts/*.ly` buffer switching.
-- **Phase 4 — Multi-Page `androidx.pdf` Viewport & SAF Export (Planned):** Pinch-to-zoom multi-page LRU bitmap caching via `androidx.pdf` and Android Storage Access Framework / Share Sheet export actions running `-dno-point-and-click`.
-- **Phase 5 — Self-Correcting Gemini BYOK Assistant (UI Scaffolded / Backend Planned):** Wire the existing `AiAssistantExtraPane` workflow presets (*Harmonize range*, *Counterpoint completion*, *Multimodal PDF/LilyPond String Quintet orchestration*) and candidate Diff View to live Gemini API calls backed by Android Keystore encryption and up to 3 automatic background compile-verify retries.
-- **Phase 6 — GitHub Cloud Sync via OAuth Device Flow (UI Scaffolded / Backend Planned):** Wire GitHub OAuth Device Flow + PAT fallback and atomic Git Trees API commits (`POST /git/trees` -> `POST /git/commits` -> `refs/heads/main`) for `FrogPondScores`.
+- **Local-First LilyPond Studio MVP (Complete):** Upstream **GNU LilyPond 2.24.4 + Guile 3.0.11 + Cairo 1.18.4** (`arm64-v8a`), multi-page 2D zoom/pan PDF Point-and-Click preview, MIDI playback, clean `-dno-point-and-click` Share/Export, `parts/*.ly` multi-file editing, smart auto-indent & auto-closing pairs, undo/redo, and Android `DocumentsProvider` (`FrogPondScores`) integration with the system Files app.
+- **Workspace UI Polish — Tablet & Phone (Complete):** Modal drawer navigation inside wide-screen Workspaces (`☰`), resizable `25%–75%` (`260 dp` min) split-pane divider with double-tap `50/50` reset, compact Layout A editor headers + bottom IDE status footer, single-row PDF headers with progressive `⋮` overflow, free 2D PDF pan + focal-point zoom + **Fit page**, and persisted **System / Light / Dark** theme with optional dark-mode sheet music inversion.
+- **Post-MVP Phase 2 — Self-Correcting BYOK AI Composition Assistant (Scaffolded / Next):** Wire `AiAssistantExtraPane` to live Gemini API calls with Android Keystore key storage, range/counterpoint/multimodal orchestration, 3-retry native compile verification, and Diff View.
+- **Post-MVP Phase 3 — `ABI=x86_64` NDK Rollout (Planned):** Run `.github/workflows/lilypond-android.yml` (`stage=lilypond`, `abi=x86_64`) for Intel/AMD Googlebooks and `x86_64` emulators.
+- **Post-MVP Phase 4 — Off-Device Storage, Cloud Sync & Sharing (Planned):** Socratic design + provider-agnostic cloud sync/backup alongside GitHub (`FrogPondScores`).
+- **Post-MVP Phase 5 — Multi-Movement `\include` Trees & Mutopia/GitHub Ingestion (Planned):** Nested `.ly`/`.ily` trees, `-I` search paths, selectable movement vs. full-`\book` targets, and `.zip`/Mutopia/GitHub URL ingestion.
 
 ---
 
@@ -113,23 +109,35 @@ frog-pond/
 ├── app/                          # Adaptive Jetpack Compose UI (:app)
 │   └── src/main/kotlin/com/frogpond/editor/
 │       ├── FrogPondApplication.kt
-│       ├── MainActivity.kt
-│       ├── Navigation.kt         # Navigation 3 ListDetail & Workspace multi-pane scenes
+│       ├── FrogPondFeatureFlags.kt
+│       ├── MainActivity.kt       # Dynamic edge-to-edge & theme mode resolution
+│       ├── Navigation.kt         # Navigation 3 scenes, modal drawer & ResizableSplitDivider
 │       ├── NavigationKeys.kt     # Serializable NavKey destinations
-│       ├── data/DataRepository.kt
+│       ├── data/
+│       │   ├── DataRepository.kt
+│       │   ├── ScoreStorage.kt
+│       │   └── UserPreferences.kt
+│       ├── editor/               # Syntax highlighter, auto-indent/pairs & CodeEditor
 │       ├── model/ScoreModels.kt  # 6 ScoreTemplates, ScoreProject, diagnostics & note boxes
-│       └── ui/main/MainScreen.kt # Library, Editor, PDF/MIDI Preview, AI Diff & Settings panes
+│       ├── preview/
+│       │   ├── PdfScorePreview.kt
+│       │   └── PdfViewportMath.kt
+│       ├── storage/FrogPondDocumentsProvider.kt
+│       └── ui/main/              # Library, WorkspaceEditorPane, WorkspaceSplitMath & SettingsPane
 ├── lilypond-compiler/            # Isolated native compiler library (:lilypond-compiler)
-│   ├── native/lilypond_cairo_driver.cpp  # Standalone C++17 Cairo vector PDF 1.4 + MIDI compiler
 │   └── src/main/
-│       ├── assets/lilypond-runtime.tar.gz
-│       ├── jniLibs/{arm64-v8a,x86_64}/liblilypond.so
-│       └── kotlin/com/frogpond/compiler/LilyPondCompilerService.kt
-├── docker/lilypond-ndk/          # Ubuntu 24.04 + Android NDK r27c cross-compilation container
-├── scripts/build-lilypond-ndk.sh # Cross-compiles stripped liblilypond.so & runtime archive
-└── plans/                        # Design plan & dated engineering handoff briefs
+│       ├── assets/lilypond-runtime.tgz
+│       ├── jniLibs/arm64-v8a/liblilypond.so
+│       └── kotlin/com/frogpond/compiler/
+│           ├── LilyPondCompilerService.kt
+│           └── PdfPointAndClickParser.kt
+├── scripts/lilypond-android/     # Android NDK r27c cross-build scripts (LilyPond 2.24.4 + Guile + Cairo)
+├── .github/workflows/lilypond-android.yml
+└── plans/                        # Design plan, cross-build log & polish briefs
     ├── frogpond-design-plan.md
-    └── 2026-11-09-android11-jetpack-handoff.md
+    ├── 2026-11-09-upstream-lilypond-crossbuild.md
+    ├── 2026-11-19-mvp-local-studio-plan.md
+    └── 2026-12-06-workspace-ui-polish-plan.md
 ```
 
 ---
@@ -139,17 +147,16 @@ frog-pond/
 ### Prerequisites
 - **JDK 17** (configured via Gradle toolchains in `app/build.gradle.kts`)
 - **Android SDK** (`compileSdk = 37`, `minSdk = 30`)
-- *(Optional, for rebuilding `liblilypond.so`)* **Zig** C++ cross-compiler (`ZIG_BIN=/path/to/zig`) or Docker (`docker/lilypond-ndk/Dockerfile`); prebuilt `arm64-v8a` and `x86_64` binaries are already checked into `lilypond-compiler/src/main/jniLibs/`.
 
 ### Commands
 
 ```bash
-# Run unit & native compiler benchmark tests (< 3s compile check, Point-and-Click & export hygiene)
-./gradlew test
+# Run JVM unit tests (80 tests across :app and :lilypond-compiler)
+./gradlew testDebugUnitTest
 
 # Assemble the debug APK
 ./gradlew :app:assembleDebug
 
-# Rebuild the stripped arm64-v8a & x86_64 liblilypond.so binaries and runtime archive
-ZIG_BIN=$(which zig) ./scripts/build-lilypond-ndk.sh
+# Run on-device instrumented tests (real GNU LilyPond 2.24.4 + Point-and-Click + DocumentsProvider)
+./gradlew connectedDebugAndroidTest
 ```

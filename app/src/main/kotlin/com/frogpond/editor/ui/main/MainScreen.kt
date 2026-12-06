@@ -11,6 +11,7 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlexAlignItems
@@ -20,6 +21,7 @@ import androidx.compose.foundation.layout.Grid
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -48,6 +50,9 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.PlainTooltip
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Slider
 import androidx.compose.material3.rememberSliderState
 import androidx.compose.material3.Surface
@@ -90,9 +95,11 @@ import androidx.navigation3.runtime.NavKey
 import com.frogpond.editor.FrogPondFeatureFlags
 import com.frogpond.editor.ScoreDetailKey
 import com.frogpond.editor.data.DefaultDataRepository
+import com.frogpond.editor.data.ThemeMode
 import com.frogpond.editor.model.ScoreNoteBox
 import com.frogpond.editor.model.ScoreProject
 import com.frogpond.editor.model.ScoreTemplate
+import com.frogpond.editor.preview.PdfViewportMath
 import com.frogpond.editor.preview.ZoomControlStrip
 import com.frogpond.editor.preview.ZoomableMultiPagePdfPreview
 import com.frogpond.editor.ui.theme.FrogPondTheme
@@ -620,6 +627,8 @@ fun SheetMusicPreviewSupportingPane(
   onPointAndClickNote: (ScoreNoteBox) -> Unit,
   onOpenAiAssistant: () -> Unit,
   activeFileName: String = score.mainFileName,
+  isDarkTheme: Boolean = false,
+  invertSheetMusicInDarkMode: Boolean = false,
   onSharePdf: () -> Unit = {},
   onShareMidi: () -> Unit = {},
   onNavigateBackToEditor: (() -> Unit)? = null,
@@ -630,9 +639,11 @@ fun SheetMusicPreviewSupportingPane(
   var midiDurationMs by rememberSaveable(score.id) { mutableIntStateOf(16000) }
   var midiPositionMs by rememberSaveable(score.id) { mutableIntStateOf(0) }
   var zoom by rememberSaveable(score.id) { mutableFloatStateOf(1.0f) }
+  var fitPageNonce by remember { mutableIntStateOf(0) }
   var currentPage by rememberSaveable(score.id) { mutableIntStateOf(1) }
   var totalPages by rememberSaveable(score.id) { mutableIntStateOf(0) }
   var exportMenuExpanded by remember { mutableStateOf(false) }
+  val invertPaper = isDarkTheme && invertSheetMusicInDarkMode
 
   // Real Android MediaPlayer instance for in-app MIDI synthesis playback
   val mediaPlayer = remember(score.id) { MediaPlayer() }
@@ -710,73 +721,131 @@ fun SheetMusicPreviewSupportingPane(
           .padding(10.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp),
       ) {
-        FlexBox(
-          config = {
-            wrap(FlexWrap.Wrap)
-            alignItems(FlexAlignItems.Center)
-            gap(6.dp)
-          },
-          modifier = Modifier.fillMaxWidth(),
-        ) {
-          Column(modifier = Modifier.flex { grow(1f) }) {
-            Text(
-              text = "Sheet music (${score.slug}.pdf)",
-              style = MaterialTheme.typography.titleSmall,
-            )
-            Text(
-              text = if (score.lastCompiledEpochMs == 0L) {
-                "Not compiled yet — press ▶ Preview"
+        // Single-row preview header with tight buttons and progressive overflow into ⋮.
+        BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+          val showTitle = maxWidth >= 420.dp
+          val showInlineFitButton = maxWidth >= 340.dp
+          val showInlineZoomButtons = maxWidth >= 260.dp
+
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+          ) {
+            if (showTitle) {
+              Text(
+                text = if (score.lastCompiledEpochMs == 0L) "Sheet music • not compiled" else "Sheet music",
+                style = MaterialTheme.typography.titleSmall,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+              )
+            } else {
+              if (score.lastCompiledEpochMs == 0L) {
+                Text(
+                  text = "Not compiled",
+                  style = MaterialTheme.typography.labelSmall,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant,
+                  maxLines = 1,
+                  overflow = TextOverflow.Ellipsis,
+                  modifier = Modifier.weight(1f),
+                )
               } else {
-                "Tap a notehead → Ln $selectedLine:$selectedColumn • compiled in ${score.lastCompileDurationMs} ms"
-              },
-              style = MaterialTheme.typography.labelSmall,
-              color = MaterialTheme.colorScheme.primary,
-            )
-          }
-
-          ZoomControlStrip(
-            currentPageOneBased = currentPage,
-            totalPages = totalPages,
-            zoom = zoom,
-            onZoomChange = { zoom = it },
-          )
-
-          Box {
-            OutlinedButton(
-              onClick = { exportMenuExpanded = true },
-              border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-              contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
-              modifier = Modifier
-                .height(28.dp)
-                .semantics { contentDescription = "Sheet music actions" }
-                .pointerHoverIcon(PointerIcon.Hand),
-            ) {
-              Text("⋮", style = MaterialTheme.typography.labelMedium)
+                Spacer(modifier = Modifier.weight(1f))
+              }
             }
 
-            DropdownMenu(
-              expanded = exportMenuExpanded,
-              onDismissRequest = { exportMenuExpanded = false },
-            ) {
-              DropdownMenuItem(
-                text = { Text("Share PDF", style = MaterialTheme.typography.bodyLarge) },
-                onClick = {
-                  exportMenuExpanded = false
-                  onSharePdf()
-                },
-              )
-              DropdownMenuItem(
-                text = { Text("Share MIDI", style = MaterialTheme.typography.bodyLarge) },
-                onClick = {
-                  exportMenuExpanded = false
-                  onShareMidi()
-                },
-              )
+            ZoomControlStrip(
+              currentPageOneBased = currentPage,
+              totalPages = totalPages,
+              zoom = zoom,
+              onZoomChange = { zoom = it },
+              onFitPage = { fitPageNonce++ },
+              showZoomButtons = showInlineZoomButtons,
+              showFitButton = showInlineFitButton,
+            )
+
+            Box {
+              OutlinedButton(
+                onClick = { exportMenuExpanded = true },
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                modifier = Modifier
+                  .defaultMinSize(minWidth = 28.dp, minHeight = 28.dp)
+                  .height(28.dp)
+                  .semantics { contentDescription = "Sheet music actions" }
+                  .pointerHoverIcon(PointerIcon.Hand),
+              ) {
+                Text("⋮", style = MaterialTheme.typography.labelMedium)
+              }
+
+              DropdownMenu(
+                expanded = exportMenuExpanded,
+                onDismissRequest = { exportMenuExpanded = false },
+              ) {
+                if (!showInlineZoomButtons) {
+                  DropdownMenuItem(
+                    text = { Text("Zoom in", style = MaterialTheme.typography.bodyLarge) },
+                    enabled = zoom < PdfViewportMath.MAX_ZOOM - 0.01f,
+                    onClick = {
+                      exportMenuExpanded = false
+                      zoom = (zoom + PdfViewportMath.ZOOM_STEP).coerceIn(
+                        PdfViewportMath.MIN_ZOOM,
+                        PdfViewportMath.MAX_ZOOM,
+                      )
+                    },
+                  )
+                  DropdownMenuItem(
+                    text = { Text("Zoom out", style = MaterialTheme.typography.bodyLarge) },
+                    enabled = zoom > PdfViewportMath.MIN_ZOOM + 0.01f,
+                    onClick = {
+                      exportMenuExpanded = false
+                      zoom = (zoom - PdfViewportMath.ZOOM_STEP).coerceIn(
+                        PdfViewportMath.MIN_ZOOM,
+                        PdfViewportMath.MAX_ZOOM,
+                      )
+                    },
+                  )
+                  DropdownMenuItem(
+                    text = { Text("Reset zoom (100%)", style = MaterialTheme.typography.bodyLarge) },
+                    onClick = {
+                      exportMenuExpanded = false
+                      zoom = 1.0f
+                    },
+                  )
+                }
+                if (!showInlineFitButton) {
+                  DropdownMenuItem(
+                    text = { Text("Fit page", style = MaterialTheme.typography.bodyLarge) },
+                    onClick = {
+                      exportMenuExpanded = false
+                      fitPageNonce++
+                    },
+                  )
+                }
+                if (!showInlineZoomButtons || !showInlineFitButton) {
+                  HorizontalDivider()
+                }
+                DropdownMenuItem(
+                  text = { Text("Share PDF", style = MaterialTheme.typography.bodyLarge) },
+                  onClick = {
+                    exportMenuExpanded = false
+                    onSharePdf()
+                  },
+                )
+                DropdownMenuItem(
+                  text = { Text("Share MIDI", style = MaterialTheme.typography.bodyLarge) },
+                  onClick = {
+                    exportMenuExpanded = false
+                    onShareMidi()
+                  },
+                )
+              }
             }
           }
         }
 
-        // Multi-Page Zoomable Sheet Music Viewport (LRU cached, real PDF Point-and-Click)
+        // Multi-Page Zoomable Sheet Music Viewport (LRU cached, 2D pan/zoom, real PDF Point-and-Click)
         ZoomableMultiPagePdfPreview(
           score = score,
           activeFileName = activeFileName,
@@ -784,6 +853,8 @@ fun SheetMusicPreviewSupportingPane(
           selectedColumn = selectedColumn,
           zoom = zoom,
           onZoomChange = { zoom = it },
+          fitPageRequestNonce = fitPageNonce,
+          invertColors = invertPaper,
           onVisiblePageChanged = { pg, total ->
             currentPage = pg
             totalPages = total
@@ -794,6 +865,7 @@ fun SheetMusicPreviewSupportingPane(
               score = score,
               selectedLine = selectedLine,
               selectedColumn = selectedColumn,
+              invertColors = invertPaper,
               onPointAndClickNote = onPointAndClickNote,
             )
           },
@@ -897,9 +969,12 @@ private fun EngravedScoreCanvasFallback(
   score: ScoreProject,
   selectedLine: Int,
   selectedColumn: Int,
+  invertColors: Boolean = false,
   onPointAndClickNote: (ScoreNoteBox) -> Unit,
 ) {
   val highlightColor = MaterialTheme.colorScheme.primary
+  val inkColor = if (invertColors) Color(0xFFEEEEEE) else Color.Black
+  val secondaryInkColor = if (invertColors) Color(0xFFB0B0B0) else Color.DarkGray
   Column(
     modifier = Modifier
       .fillMaxWidth()
@@ -910,12 +985,12 @@ private fun EngravedScoreCanvasFallback(
     Text(
       text = score.title,
       style = MaterialTheme.typography.titleLarge,
-      color = Color.Black,
+      color = inkColor,
     )
     Text(
       text = score.composer,
       style = MaterialTheme.typography.bodySmall,
-      color = Color.DarkGray,
+      color = secondaryInkColor,
     )
     Canvas(
       modifier = Modifier
@@ -940,10 +1015,10 @@ private fun EngravedScoreCanvasFallback(
         val topY = 28.dp.toPx() + s * 105.dp.toPx()
         for (l in 0 until 5) {
           val y = topY + l * lineGap
-          drawLine(Color.Black, Offset(leftX, y), Offset(rightX, y), strokeWidth = 1.6f)
+          drawLine(inkColor, Offset(leftX, y), Offset(rightX, y), strokeWidth = 1.6f)
         }
-        drawLine(Color.Black, Offset(leftX, topY), Offset(leftX, topY + 4 * lineGap), strokeWidth = 3f)
-        drawLine(Color.Black, Offset(rightX, topY), Offset(rightX, topY + 4 * lineGap), strokeWidth = 3f)
+        drawLine(inkColor, Offset(leftX, topY), Offset(leftX, topY + 4 * lineGap), strokeWidth = 3f)
+        drawLine(inkColor, Offset(rightX, topY), Offset(rightX, topY + 4 * lineGap), strokeWidth = 3f)
       }
       val notes = score.interactiveNotes.take(12)
       if (notes.isNotEmpty()) {
@@ -952,7 +1027,7 @@ private fun EngravedScoreCanvasFallback(
           val nx = leftX + 36.dp.toPx() + idx * stepW
           val ny = 28.dp.toPx() + ((idx % 5) * (lineGap * 0.5f)) + lineGap
           val isSelected = note.line == selectedLine && note.column == selectedColumn
-          val noteColor = if (isSelected) highlightColor else Color.Black
+          val noteColor = if (isSelected) highlightColor else inkColor
           drawOval(
             color = noteColor,
             topLeft = Offset(nx - 7f, ny - 5f),
@@ -1111,6 +1186,10 @@ fun AiAssistantExtraPane(
 
 @Composable
 fun SettingsPane(
+  themeMode: ThemeMode = ThemeMode.System,
+  onThemeModeChange: (ThemeMode) -> Unit = {},
+  invertSheetMusicInDarkMode: Boolean = false,
+  onInvertSheetMusicToggle: (Boolean) -> Unit = {},
   isOnline: Boolean,
   onOnlineToggle: (Boolean) -> Unit,
   geminiConfigured: Boolean,
@@ -1141,6 +1220,53 @@ fun SettingsPane(
       text = "Local studio settings",
       style = MaterialTheme.typography.headlineSmall,
     )
+
+    OutlinedCard(modifier = Modifier.fillMaxWidth()) {
+      Column(
+        modifier = Modifier.padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+      ) {
+        Text(
+          text = "Appearance",
+          style = MaterialTheme.typography.titleSmall,
+        )
+        SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+          val modes = ThemeMode.entries
+          modes.forEachIndexed { index, mode ->
+            SegmentedButton(
+              shape = SegmentedButtonDefaults.itemShape(index = index, count = modes.size),
+              onClick = { onThemeModeChange(mode) },
+              selected = themeMode == mode,
+              label = { Text(mode.label, style = MaterialTheme.typography.labelLarge) },
+              modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
+            )
+          }
+        }
+        HorizontalDivider()
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.SpaceBetween,
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+            Text(
+              text = "Invert sheet music in dark mode",
+              style = MaterialTheme.typography.bodyLarge,
+            )
+            Text(
+              text = "Renders dark charcoal paper with light notation in dark mode for low-light reading; exported PDFs stay white paper.",
+              style = MaterialTheme.typography.bodySmall,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+          }
+          Switch(
+            checked = invertSheetMusicInDarkMode,
+            onCheckedChange = onInvertSheetMusicToggle,
+            modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
+          )
+        }
+      }
+    }
 
     OutlinedCard(modifier = Modifier.fillMaxWidth()) {
       Column(

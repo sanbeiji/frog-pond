@@ -65,10 +65,10 @@ class LiveEngravingPreviewTest {
     // On compact screens, explicitly open the preview pane if it isn't already side-by-side.
     val expectedDesc = "Engraved sheet music PDF for ${ScoreTemplate.SoloInstrument.displayName}"
     if (
-      composeTestRule.onAllNodesWithText("Sheet music (", substring = true).fetchSemanticsNodes().isEmpty() &&
-      composeTestRule.onAllNodesWithText("▶ Preview PDF & MIDI").fetchSemanticsNodes().isNotEmpty()
+      composeTestRule.onAllNodesWithText("Sheet music", substring = true).fetchSemanticsNodes().isEmpty() &&
+      composeTestRule.onAllNodesWithContentDescription("Compile and preview sheet music").fetchSemanticsNodes().isNotEmpty()
     ) {
-      composeTestRule.onNodeWithText("▶ Preview PDF & MIDI").performClick()
+      composeTestRule.onNodeWithContentDescription("Compile and preview sheet music").performClick()
     }
 
     composeTestRule.waitUntil(timeoutMillis = 25_000L) {

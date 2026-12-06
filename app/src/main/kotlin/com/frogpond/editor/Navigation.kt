@@ -5,15 +5,29 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
 import androidx.compose.foundation.focusable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalDrawerSheet
+import androidx.compose.material3.ModalNavigationDrawer
+import androidx.compose.material3.NavigationDrawerItem
 import androidx.compose.material3.PlainTooltip
 import androidx.compose.material3.Text
 import androidx.compose.material3.TooltipAnchorPosition
@@ -25,16 +39,23 @@ import androidx.compose.material3.adaptive.navigationsuite.NavigationSuiteScaffo
 import androidx.compose.material3.adaptive.navigationsuite.NavigationSuiteScaffoldDefaults
 import androidx.compose.material3.adaptive.navigationsuite.NavigationSuiteType
 import androidx.compose.material3.adaptive.navigationsuite.rememberNavigationSuiteScaffoldState
+import androidx.compose.material3.rememberDrawerState
 import androidx.compose.material3.rememberTooltipState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.isCtrlPressed
@@ -42,10 +63,17 @@ import androidx.compose.ui.input.key.isShiftPressed
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
@@ -67,6 +95,8 @@ import androidx.window.core.layout.WindowSizeClass.Companion.WIDTH_DP_MEDIUM_LOW
 import com.frogpond.compiler.LilyPondCompilerService
 import com.frogpond.editor.data.DefaultDataRepository
 import com.frogpond.editor.data.ScoreStorage
+import com.frogpond.editor.data.SharedPreferencesKeyValueStore
+import com.frogpond.editor.data.UserPreferencesRepository
 import com.frogpond.editor.editor.EditorJump
 import com.frogpond.editor.model.ScoreProject
 import com.frogpond.editor.model.ScoreTemplate
@@ -81,7 +111,9 @@ import com.frogpond.editor.ui.main.ScoreOverviewDetailPane
 import com.frogpond.editor.ui.main.SettingsPane
 import com.frogpond.editor.ui.main.SheetMusicPreviewSupportingPane
 import com.frogpond.editor.ui.main.WorkspaceEditorMainPane
+import com.frogpond.editor.ui.main.WorkspaceSplitMath
 import java.io.File
+import kotlinx.coroutines.launch
 
 /**
  * Custom Navigation 3 [Scene] that displays the Score Library list and Score Overview detail
@@ -181,50 +213,86 @@ data class FrogPondWorkspaceScene<T : Any>(
   val editorEntry: NavEntry<T>,
   val previewEntry: NavEntry<T>?,
   val aiEntry: NavEntry<T>?,
+  val splitRatioState: State<Float>,
+  val onSplitRatioChange: (Float) -> Unit,
+  val onSplitRatioCommit: (Float) -> Unit,
+  val onSplitRatioReset: () -> Unit,
 ) : Scene<T> {
   override val entries: List<NavEntry<T>> = listOfNotNull(editorEntry, previewEntry, aiEntry)
 
   override val content: @Composable (() -> Unit) = {
-    Row(modifier = Modifier.fillMaxSize()) {
-      val editorWeight = when {
-        previewEntry != null && aiEntry != null -> 0.38f
-        previewEntry != null || aiEntry != null -> 0.50f
-        else -> 1.0f
-      }
-      val previewWeight = when {
-        previewEntry != null && aiEntry != null -> 0.34f
-        previewEntry != null -> 0.50f
-        else -> 0f
-      }
-      val aiWeight = 0.28f
-
-      Column(
-        modifier = Modifier
-          .weight(editorWeight)
-          .fillMaxHeight(),
-      ) {
-        editorEntry.Content()
-      }
-
-      if (previewEntry != null) {
-        VerticalDivider()
-        Column(
-          modifier = Modifier
-            .weight(previewWeight)
-            .fillMaxHeight(),
-        ) {
-          previewEntry.Content()
+    if (previewEntry != null && aiEntry == null) {
+      BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val totalWidthDp = maxWidth.value
+        val totalWidthPx = with(LocalDensity.current) { maxWidth.toPx() }
+        val effectiveRatio = WorkspaceSplitMath.clampSplitRatio(splitRatioState.value, totalWidthDp)
+        Row(modifier = Modifier.fillMaxSize()) {
+          Column(
+            modifier = Modifier
+              .weight(effectiveRatio)
+              .fillMaxHeight(),
+          ) {
+            editorEntry.Content()
+          }
+          ResizableSplitDivider(
+            currentRatio = effectiveRatio,
+            totalWidthPx = totalWidthPx,
+            totalWidthDp = totalWidthDp,
+            onRatioChange = onSplitRatioChange,
+            onRatioCommit = onSplitRatioCommit,
+            onReset = onSplitRatioReset,
+          )
+          Column(
+            modifier = Modifier
+              .weight(1f - effectiveRatio)
+              .fillMaxHeight(),
+          ) {
+            previewEntry.Content()
+          }
         }
       }
+    } else {
+      Row(modifier = Modifier.fillMaxSize()) {
+        val editorWeight = when {
+          previewEntry != null && aiEntry != null -> 0.38f
+          previewEntry != null || aiEntry != null -> 0.50f
+          else -> 1.0f
+        }
+        val previewWeight = when {
+          previewEntry != null && aiEntry != null -> 0.34f
+          previewEntry != null -> 0.50f
+          else -> 0f
+        }
+        val aiWeight = 0.28f
 
-      if (aiEntry != null) {
-        VerticalDivider()
         Column(
           modifier = Modifier
-            .weight(aiWeight)
+            .weight(editorWeight)
             .fillMaxHeight(),
         ) {
-          aiEntry.Content()
+          editorEntry.Content()
+        }
+
+        if (previewEntry != null) {
+          VerticalDivider()
+          Column(
+            modifier = Modifier
+              .weight(previewWeight)
+              .fillMaxHeight(),
+          ) {
+            previewEntry.Content()
+          }
+        }
+
+        if (aiEntry != null) {
+          VerticalDivider()
+          Column(
+            modifier = Modifier
+              .weight(aiWeight)
+              .fillMaxHeight(),
+          ) {
+            aiEntry.Content()
+          }
         }
       }
     }
@@ -241,8 +309,110 @@ data class FrogPondWorkspaceScene<T : Any>(
   object ExtraPaneKey : NavMetadataKey<Boolean>
 }
 
+@Composable
+private fun ResizableSplitDivider(
+  currentRatio: Float,
+  totalWidthPx: Float,
+  totalWidthDp: Float,
+  onRatioChange: (Float) -> Unit,
+  onRatioCommit: (Float) -> Unit,
+  onReset: () -> Unit,
+) {
+  val context = LocalContext.current
+  val latestRatio by rememberUpdatedState(currentRatio)
+  var isDragging by remember { mutableStateOf(false) }
+  var dividerCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
+  var lastTapUptimeMs by remember { mutableStateOf(0L) }
+  val resizePointerIcon = remember(context) {
+    PointerIcon(
+      android.view.PointerIcon.getSystemIcon(
+        context,
+        android.view.PointerIcon.TYPE_HORIZONTAL_DOUBLE_ARROW,
+      ),
+    )
+  }
+  Box(
+    contentAlignment = Alignment.Center,
+    modifier = Modifier
+      .width(WorkspaceSplitMath.DIVIDER_WIDTH_DP.dp)
+      .fillMaxHeight()
+      .onGloballyPositioned { dividerCoords = it }
+      .semantics { contentDescription = "Resize editor and preview panes" }
+      .pointerHoverIcon(resizePointerIcon)
+      .pointerInput(totalWidthPx, totalWidthDp) {
+        awaitEachGesture {
+          val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+          val startRootX = dividerCoords?.localToRoot(down.position)?.x ?: down.position.x
+          val startRatio = latestRatio
+          var currentDragRatio = startRatio
+          var dragging = false
+          val touchSlop = viewConfiguration.touchSlop
+
+          while (true) {
+            val event = awaitPointerEvent(PointerEventPass.Initial)
+            val change = event.changes.firstOrNull { it.id == down.id } ?: event.changes.firstOrNull() ?: break
+            if (!change.pressed) {
+              if (dragging) {
+                isDragging = false
+                onRatioCommit(currentDragRatio)
+                change.consume()
+              } else {
+                val now = change.uptimeMillis
+                if (now - lastTapUptimeMs in 40L..viewConfiguration.doubleTapTimeoutMillis) {
+                  lastTapUptimeMs = 0L
+                  onReset()
+                } else {
+                  lastTapUptimeMs = now
+                }
+              }
+              break
+            }
+
+            val rootX = dividerCoords?.localToRoot(change.position)?.x ?: change.position.x
+            val totalDeltaPx = rootX - startRootX
+            if (!dragging && kotlin.math.abs(totalDeltaPx) > touchSlop) {
+              dragging = true
+              isDragging = true
+            }
+            if (dragging) {
+              currentDragRatio = WorkspaceSplitMath.applyDragDelta(
+                currentRatio = startRatio,
+                dragDeltaPx = totalDeltaPx,
+                totalWidthPx = totalWidthPx,
+                totalWidthDp = totalWidthDp,
+              )
+              onRatioChange(currentDragRatio)
+              change.consume()
+            }
+          }
+        }
+      },
+  ) {
+    VerticalDivider(
+      color = if (isDragging) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
+    )
+    Box(
+      modifier = Modifier
+        .width(4.dp)
+        .height(44.dp)
+        .clip(RoundedCornerShape(2.dp))
+        .background(
+          if (isDragging) {
+            MaterialTheme.colorScheme.primary
+          } else {
+            MaterialTheme.colorScheme.outline.copy(alpha = 0.7f)
+          },
+        ),
+    )
+  }
+}
+
 class FrogPondWorkspaceSceneStrategy<T : Any>(
   private val windowSizeClass: WindowSizeClass,
+  private val splitRatioState: State<Float>,
+  private val onSplitRatioChange: (Float) -> Unit,
+  private val onSplitRatioCommit: (Float) -> Unit,
+  private val onSplitRatioReset: () -> Unit,
 ) : SceneStrategy<T> {
   override fun SceneStrategyScope<T>.calculateScene(entries: List<NavEntry<T>>): Scene<T>? {
     if (!windowSizeClass.isWidthAtLeastBreakpoint(WIDTH_DP_MEDIUM_LOWER_BOUND)) {
@@ -284,6 +454,10 @@ class FrogPondWorkspaceSceneStrategy<T : Any>(
       editorEntry = editorEntry,
       previewEntry = previewEntry,
       aiEntry = aiEntry,
+      splitRatioState = splitRatioState,
+      onSplitRatioChange = onSplitRatioChange,
+      onSplitRatioCommit = onSplitRatioCommit,
+      onSplitRatioReset = onSplitRatioReset,
     )
   }
 }
@@ -292,6 +466,11 @@ class FrogPondWorkspaceSceneStrategy<T : Any>(
 @Composable
 fun MainNavigation(
   context: android.content.Context = LocalContext.current.applicationContext,
+  userPreferences: UserPreferencesRepository = remember(context) {
+    (context.applicationContext as? FrogPondApplication)?.userPreferences
+      ?: UserPreferencesRepository(SharedPreferencesKeyValueStore(context))
+  },
+  isDarkTheme: Boolean = false,
   viewModel: MainScreenViewModel = viewModel {
     val appRepo = (context.applicationContext as? FrogPondApplication)?.dataRepository
     val repository = appRepo ?: run {
@@ -305,9 +484,12 @@ fun MainNavigation(
   },
 ) {
   val uiContext = LocalContext.current
+  val prefs by userPreferences.state.collectAsStateWithLifecycle()
   val scores by viewModel.scores.collectAsStateWithLifecycle()
   val saveStatus by viewModel.saveStatus.collectAsStateWithLifecycle()
   val backStack = rememberNavBackStack(Main)
+  val coroutineScope = rememberCoroutineScope()
+  val drawerState = rememberDrawerState(DrawerValue.Closed)
 
   var selectedScoreId by rememberSaveable { mutableStateOf(scores.firstOrNull()?.id.orEmpty()) }
   var activeEditorFile by rememberSaveable(selectedScoreId) {
@@ -318,10 +500,13 @@ fun MainNavigation(
   var isOnline by rememberSaveable { mutableStateOf(true) }
   var geminiApiKeyConfigured by rememberSaveable { mutableStateOf(true) }
   var gitHubConnected by rememberSaveable { mutableStateOf(true) }
-  var autoIndentEnabled by rememberSaveable { mutableStateOf(true) }
-  var autoClosePairsEnabled by rememberSaveable { mutableStateOf(true) }
   var statusBanner by rememberSaveable { mutableStateOf("Native compiler ready") }
   var isNavBarVisible by rememberSaveable { mutableStateOf(true) }
+
+  val splitRatioState = remember { mutableFloatStateOf(prefs.workspaceSplitRatio) }
+  LaunchedEffect(prefs.workspaceSplitRatio) {
+    splitRatioState.floatValue = prefs.workspaceSplitRatio
+  }
 
   // Project lifecycle dialog state
   var pendingCreateTemplate by remember { mutableStateOf<ScoreTemplate?>(null) }
@@ -371,8 +556,16 @@ fun MainNavigation(
   val density = LocalDensity.current
   val isImeVisible = WindowInsets.ime.getBottom(density) > 0
 
+  val activeKey = backStack.lastOrNull() ?: Main
+  val isWorkspaceActive = activeKey is WorkspaceEditorKey ||
+    activeKey is WorkspacePreviewKey ||
+    activeKey is WorkspaceAiAssistantKey
+  val isSettingsActive = activeKey is SettingsDestinationKey
+
+  val hideRailForWorkspace = isWideScreen && isWorkspaceActive
+  val hideBottomBarForIme = !isWideScreen && isImeVisible
   val scaffoldVisibilityState = rememberNavigationSuiteScaffoldState()
-  val effectiveNavBarVisible = isNavBarVisible && (isWideScreen || !isImeVisible)
+  val effectiveNavBarVisible = isNavBarVisible && !hideRailForWorkspace && !hideBottomBarForIme
   LaunchedEffect(effectiveNavBarVisible) {
     if (effectiveNavBarVisible) {
       scaffoldVisibilityState.show()
@@ -380,17 +573,16 @@ fun MainNavigation(
       scaffoldVisibilityState.hide()
     }
   }
-  val navSuiteLayoutType = if (!isWideScreen && isImeVisible) {
+  LaunchedEffect(isWideScreen, isWorkspaceActive) {
+    if ((!isWideScreen || !isWorkspaceActive) && drawerState.isOpen) {
+      drawerState.close()
+    }
+  }
+  val navSuiteLayoutType = if (hideRailForWorkspace || hideBottomBarForIme) {
     NavigationSuiteType.None
   } else {
     NavigationSuiteScaffoldDefaults.navigationSuiteType(windowAdaptiveInfo)
   }
-
-  val activeKey = backStack.lastOrNull() ?: Main
-  val isWorkspaceActive = activeKey is WorkspaceEditorKey ||
-    activeKey is WorkspacePreviewKey ||
-    activeKey is WorkspaceAiAssistantKey
-  val isSettingsActive = activeKey is SettingsDestinationKey
 
   fun openWorkspaceForScore(scoreId: String, includePreviewPane: Boolean = true) {
     selectedScoreId = scoreId
@@ -453,7 +645,39 @@ fun MainNavigation(
     )
   }
   val supportingPaneStrategy = remember(windowSizeClass) {
-    FrogPondWorkspaceSceneStrategy<NavKey>(windowSizeClass = windowSizeClass)
+    FrogPondWorkspaceSceneStrategy<NavKey>(
+      windowSizeClass = windowSizeClass,
+      splitRatioState = splitRatioState,
+      onSplitRatioChange = { next -> splitRatioState.floatValue = next },
+      onSplitRatioCommit = { committed ->
+        splitRatioState.floatValue = committed
+        userPreferences.setWorkspaceSplitRatio(committed)
+      },
+      onSplitRatioReset = {
+        splitRatioState.floatValue = WorkspaceSplitMath.DEFAULT_RATIO
+        userPreferences.setWorkspaceSplitRatio(WorkspaceSplitMath.DEFAULT_RATIO)
+      },
+    )
+  }
+
+  fun navigateToScores() {
+    backStack.clear()
+    backStack.add(Main)
+  }
+
+  fun navigateToWorkspace() {
+    val targetId = selectedScoreId.takeIf { id -> scores.any { it.id == id } }
+      ?: scores.firstOrNull()?.id
+    if (targetId != null) {
+      openWorkspaceForScore(targetId, includePreviewPane = true)
+    } else {
+      requestCreateScore(ScoreTemplate.Blank, openWorkspaceImmediately = true)
+    }
+  }
+
+  fun navigateToSettings() {
+    backStack.removeAll { it is SettingsDestinationKey }
+    backStack.add(SettingsDestinationKey)
   }
 
   // Project lifecycle dialogs (Create, Rename, Delete)
@@ -534,161 +758,200 @@ fun MainNavigation(
     )
   }
 
-  NavigationSuiteScaffold(
-    state = scaffoldVisibilityState,
-    layoutType = navSuiteLayoutType,
-    navigationSuiteItems = {
-      item(
-        selected = !isWorkspaceActive && !isSettingsActive,
-        onClick = {
-          backStack.clear()
-          backStack.add(Main)
-        },
-        icon = {
-          TooltipBox(
-            positionProvider = TooltipDefaults.rememberTooltipPositionProvider(
-              positioning = TooltipAnchorPosition.Above,
-            ),
-            tooltip = { PlainTooltip { Text("Score library (Ctrl+1)") } },
-            state = rememberTooltipState(),
-          ) {
-            Text("📚")
-          }
-        },
-        label = { Text("Scores") },
-        modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
-      )
-      item(
-        selected = isWorkspaceActive,
-        onClick = {
-          val targetId = selectedScoreId.takeIf { id -> scores.any { it.id == id } }
-            ?: scores.firstOrNull()?.id
-          if (targetId != null) {
-            openWorkspaceForScore(targetId, includePreviewPane = true)
-          } else {
-            requestCreateScore(ScoreTemplate.Blank, openWorkspaceImmediately = true)
-          }
-        },
-        icon = {
-          TooltipBox(
-            positionProvider = TooltipDefaults.rememberTooltipPositionProvider(
-              positioning = TooltipAnchorPosition.Above,
-            ),
-            tooltip = { PlainTooltip { Text("Editor & sheet music workspace (Ctrl+2)") } },
-            state = rememberTooltipState(),
-          ) {
-            Text("🎼")
-          }
-        },
-        label = { Text("Workspace") },
-        modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
-      )
-      item(
-        selected = isSettingsActive,
-        onClick = {
-          backStack.removeAll { it is SettingsDestinationKey }
-          backStack.add(SettingsDestinationKey)
-        },
-        icon = {
-          TooltipBox(
-            positionProvider = TooltipDefaults.rememberTooltipPositionProvider(
-              positioning = TooltipAnchorPosition.Above,
-            ),
-            tooltip = {
-              PlainTooltip {
-                Text(
-                  if (FrogPondFeatureFlags.enableAiAssistant || FrogPondFeatureFlags.enableCloudSync) {
-                    "AI, GitHub & compiler settings (Ctrl+3)"
-                  } else {
-                    "Local studio & editor settings (Ctrl+3)"
-                  },
-                )
-              }
-            },
-            state = rememberTooltipState(),
-          ) {
-            Text("⚙️")
-          }
-        },
-        label = { Text("Settings") },
-        modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
-      )
+  ModalNavigationDrawer(
+    drawerState = drawerState,
+    gesturesEnabled = isWideScreen && isWorkspaceActive,
+    drawerContent = {
+      ModalDrawerSheet(modifier = Modifier.width(240.dp)) {
+        Text(
+          text = "FrogPond",
+          style = MaterialTheme.typography.titleMedium,
+          modifier = Modifier.padding(horizontal = 20.dp, vertical = 16.dp),
+        )
+        HorizontalDivider(modifier = Modifier.padding(bottom = 8.dp))
+        NavigationDrawerItem(
+          label = { Text("Scores") },
+          icon = { Text("📚") },
+          selected = !isWorkspaceActive && !isSettingsActive,
+          onClick = {
+            coroutineScope.launch { drawerState.close() }
+            navigateToScores()
+          },
+          modifier = Modifier
+            .padding(horizontal = 12.dp)
+            .pointerHoverIcon(PointerIcon.Hand),
+        )
+        NavigationDrawerItem(
+          label = { Text("Workspace") },
+          icon = { Text("🎼") },
+          selected = isWorkspaceActive,
+          onClick = {
+            coroutineScope.launch { drawerState.close() }
+            navigateToWorkspace()
+          },
+          modifier = Modifier
+            .padding(horizontal = 12.dp)
+            .pointerHoverIcon(PointerIcon.Hand),
+        )
+        NavigationDrawerItem(
+          label = { Text("Settings") },
+          icon = { Text("⚙️") },
+          selected = isSettingsActive,
+          onClick = {
+            coroutineScope.launch { drawerState.close() }
+            navigateToSettings()
+          },
+          modifier = Modifier
+            .padding(horizontal = 12.dp)
+            .pointerHoverIcon(PointerIcon.Hand),
+        )
+      }
     },
-    modifier = Modifier
-      .fillMaxSize()
-      .focusable()
-      .onPreviewKeyEvent { event ->
-        if (event.type != KeyEventType.KeyDown || event.nativeKeyEvent.repeatCount > 0) {
-          return@onPreviewKeyEvent false
-        }
-        when {
-          event.isCtrlPressed && event.key == Key.One -> {
-            backStack.clear()
-            backStack.add(Main)
-            true
-          }
-          event.isCtrlPressed && event.key == Key.Two -> {
-            openWorkspaceForScore(selectedScoreId, includePreviewPane = true)
-            true
-          }
-          event.isCtrlPressed && event.key == Key.Three -> {
-            backStack.removeAll { it is SettingsDestinationKey }
-            backStack.add(SettingsDestinationKey)
-            true
-          }
-          event.isCtrlPressed && event.key == Key.N -> {
-            requestCreateScore(ScoreTemplate.SoloPlusPiano, openWorkspaceImmediately = true)
-            true
-          }
-          event.isCtrlPressed && event.key == Key.Enter -> {
-            val targetId = selectedScoreId.takeIf { id -> scores.any { it.id == id } } ?: return@onPreviewKeyEvent false
-            if (backStack.none { it is WorkspacePreviewKey }) {
-              backStack.add(WorkspacePreviewKey(targetId))
-            }
-            viewModel.compileScoreInBackground(targetId) { compiled ->
-              if (compiled != null) {
-                statusBanner = "Compiled ${compiled.mainFileName} in ${compiled.lastCompileDurationMs} ms"
-              }
-            }
-            true
-          }
-          FrogPondFeatureFlags.enableCloudSync && event.isCtrlPressed && event.isShiftPressed && event.key == Key.G -> {
-            if (isOnline && gitHubConnected) {
-              val committed = viewModel.commitToGitHub(selectedScoreId)
-              statusBanner = "Committed ${committed?.slug ?: selectedScoreId} to FrogPondScores@main (${committed?.lastGitHubCommitSha})"
-            } else {
-              statusBanner = "Cannot commit to GitHub while offline or disconnected"
-            }
-            true
-          }
-          FrogPondFeatureFlags.enableAiAssistant && event.isCtrlPressed && event.key == Key.I -> {
-            if (backStack.any { it is WorkspaceAiAssistantKey }) {
-              backStack.removeAll { it is WorkspaceAiAssistantKey }
-            } else {
-              if (backStack.none { it is WorkspaceEditorKey }) {
-                openWorkspaceForScore(selectedScoreId, includePreviewPane = true)
-              }
-              backStack.add(WorkspaceAiAssistantKey(selectedScoreId))
-            }
-            true
-          }
-          event.isCtrlPressed && event.key == Key.S -> {
-            viewModel.flushPendingSaves()
-            statusBanner = "Saved to FrogPondScores"
-            true
-          }
-          event.key == Key.Escape -> {
-            if (backStack.size > 1) {
-              backStack.removeLastOrNull()
-              true
-            } else {
-              false
-            }
-          }
-          else -> false
-        }
-      },
   ) {
+    NavigationSuiteScaffold(
+      state = scaffoldVisibilityState,
+      layoutType = navSuiteLayoutType,
+      navigationSuiteItems = {
+        item(
+          selected = !isWorkspaceActive && !isSettingsActive,
+          onClick = ::navigateToScores,
+          icon = {
+            TooltipBox(
+              positionProvider = TooltipDefaults.rememberTooltipPositionProvider(
+                positioning = TooltipAnchorPosition.Above,
+              ),
+              tooltip = { PlainTooltip { Text("Score library (Ctrl+1)") } },
+              state = rememberTooltipState(),
+            ) {
+              Text("📚")
+            }
+          },
+          label = { Text("Scores") },
+          modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
+        )
+        item(
+          selected = isWorkspaceActive,
+          onClick = ::navigateToWorkspace,
+          icon = {
+            TooltipBox(
+              positionProvider = TooltipDefaults.rememberTooltipPositionProvider(
+                positioning = TooltipAnchorPosition.Above,
+              ),
+              tooltip = { PlainTooltip { Text("Editor & sheet music workspace (Ctrl+2)") } },
+              state = rememberTooltipState(),
+            ) {
+              Text("🎼")
+            }
+          },
+          label = { Text("Workspace") },
+          modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
+        )
+        item(
+          selected = isSettingsActive,
+          onClick = ::navigateToSettings,
+          icon = {
+            TooltipBox(
+              positionProvider = TooltipDefaults.rememberTooltipPositionProvider(
+                positioning = TooltipAnchorPosition.Above,
+              ),
+              tooltip = {
+                PlainTooltip {
+                  Text(
+                    if (FrogPondFeatureFlags.enableAiAssistant || FrogPondFeatureFlags.enableCloudSync) {
+                      "AI, GitHub & compiler settings (Ctrl+3)"
+                    } else {
+                      "Local studio & editor settings (Ctrl+3)"
+                    },
+                  )
+                }
+              },
+              state = rememberTooltipState(),
+            ) {
+              Text("⚙️")
+            }
+          },
+          label = { Text("Settings") },
+          modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
+        )
+      },
+      modifier = Modifier
+        .fillMaxSize()
+        .focusable()
+        .onPreviewKeyEvent { event ->
+          if (event.type != KeyEventType.KeyDown || event.nativeKeyEvent.repeatCount > 0) {
+            return@onPreviewKeyEvent false
+          }
+          when {
+            event.isCtrlPressed && event.key == Key.One -> {
+              navigateToScores()
+              true
+            }
+            event.isCtrlPressed && event.key == Key.Two -> {
+              navigateToWorkspace()
+              true
+            }
+            event.isCtrlPressed && event.key == Key.Three -> {
+              navigateToSettings()
+              true
+            }
+            event.isCtrlPressed && event.key == Key.N -> {
+              requestCreateScore(ScoreTemplate.SoloPlusPiano, openWorkspaceImmediately = true)
+              true
+            }
+            event.isCtrlPressed && event.key == Key.Enter -> {
+              val targetId = selectedScoreId.takeIf { id -> scores.any { it.id == id } } ?: return@onPreviewKeyEvent false
+              if (backStack.none { it is WorkspacePreviewKey }) {
+                backStack.add(WorkspacePreviewKey(targetId))
+              }
+              viewModel.compileScoreInBackground(targetId) { compiled ->
+                if (compiled != null) {
+                  statusBanner = "Compiled ${compiled.mainFileName} in ${compiled.lastCompileDurationMs} ms"
+                }
+              }
+              true
+            }
+            FrogPondFeatureFlags.enableCloudSync && event.isCtrlPressed && event.isShiftPressed && event.key == Key.G -> {
+              if (isOnline && gitHubConnected) {
+                val committed = viewModel.commitToGitHub(selectedScoreId)
+                statusBanner = "Committed ${committed?.slug ?: selectedScoreId} to FrogPondScores@main (${committed?.lastGitHubCommitSha})"
+              } else {
+                statusBanner = "Cannot commit to GitHub while offline or disconnected"
+              }
+              true
+            }
+            FrogPondFeatureFlags.enableAiAssistant && event.isCtrlPressed && event.key == Key.I -> {
+              if (backStack.any { it is WorkspaceAiAssistantKey }) {
+                backStack.removeAll { it is WorkspaceAiAssistantKey }
+              } else {
+                if (backStack.none { it is WorkspaceEditorKey }) {
+                  openWorkspaceForScore(selectedScoreId, includePreviewPane = true)
+                }
+                backStack.add(WorkspaceAiAssistantKey(selectedScoreId))
+              }
+              true
+            }
+            event.isCtrlPressed && event.key == Key.S -> {
+              viewModel.flushPendingSaves()
+              statusBanner = "Saved to FrogPondScores"
+              true
+            }
+            event.key == Key.Escape -> {
+              when {
+                drawerState.isOpen -> {
+                  coroutineScope.launch { drawerState.close() }
+                  true
+                }
+                backStack.size > 1 -> {
+                  backStack.removeLastOrNull()
+                  true
+                }
+                else -> false
+              }
+            }
+            else -> false
+          }
+        },
+    ) {
     Box(modifier = Modifier.fillMaxSize()) {
       NavDisplay(
         backStack = backStack,
@@ -848,10 +1111,15 @@ fun MainNavigation(
                   }
                 }
               },
-              autoIndentEnabled = autoIndentEnabled,
-              autoClosePairsEnabled = autoClosePairsEnabled,
+              autoIndentEnabled = prefs.autoIndentEnabled,
+              autoClosePairsEnabled = prefs.autoClosePairsEnabled,
               isCompactScreen = !isWideScreen,
               isImeVisible = isImeVisible,
+              onOpenNavigationDrawer = if (isWideScreen) {
+                { coroutineScope.launch { drawerState.open() } }
+              } else {
+                null
+              },
             )
           }
 
@@ -864,6 +1132,8 @@ fun MainNavigation(
               selectedLine = cursorLine,
               selectedColumn = cursorColumn,
               activeFileName = activeEditorFile.ifBlank { score.mainFileName },
+              isDarkTheme = isDarkTheme,
+              invertSheetMusicInDarkMode = prefs.invertSheetMusicInDarkMode,
               onPointAndClickNote = { noteBox ->
                 if (!isWideScreen && backStack.lastOrNull() is WorkspacePreviewKey) {
                   backStack.removeLastOrNull()
@@ -952,16 +1222,20 @@ fun MainNavigation(
 
           entry<SettingsDestinationKey> {
             SettingsPane(
+              themeMode = prefs.themeMode,
+              onThemeModeChange = { userPreferences.setThemeMode(it) },
+              invertSheetMusicInDarkMode = prefs.invertSheetMusicInDarkMode,
+              onInvertSheetMusicToggle = { userPreferences.setInvertSheetMusicInDarkMode(it) },
               isOnline = isOnline,
               onOnlineToggle = { isOnline = it },
               geminiConfigured = geminiApiKeyConfigured,
               onGeminiConfiguredToggle = { geminiApiKeyConfigured = it },
               gitHubConnected = gitHubConnected,
               onGitHubConnectedToggle = { gitHubConnected = it },
-              autoIndentEnabled = autoIndentEnabled,
-              onAutoIndentToggle = { autoIndentEnabled = it },
-              autoClosePairsEnabled = autoClosePairsEnabled,
-              onAutoClosePairsToggle = { autoClosePairsEnabled = it },
+              autoIndentEnabled = prefs.autoIndentEnabled,
+              onAutoIndentToggle = { userPreferences.setAutoIndentEnabled(it) },
+              autoClosePairsEnabled = prefs.autoClosePairsEnabled,
+              onAutoClosePairsToggle = { userPreferences.setAutoClosePairsEnabled(it) },
               scoresRootPath = viewModel.scoresRootPath,
               onRefreshScoresFromDisk = {
                 viewModel.reloadFromStorage {
@@ -973,5 +1247,6 @@ fun MainNavigation(
         },
       )
     }
+  }
   }
 }

@@ -5,11 +5,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlexAlignItems
-import androidx.compose.foundation.layout.FlexBox
-import androidx.compose.foundation.layout.FlexWrap
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.defaultMinSize
@@ -31,6 +28,7 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.PlainTooltip
@@ -82,7 +80,6 @@ import java.util.Date
 private const val MAX_DIAGNOSTICS_SHOWN = 50
 
 @OptIn(
-  ExperimentalLayoutApi::class,
   ExperimentalComposeUiApi::class,
   ExperimentalMediaQueryApi::class,
   ExperimentalMaterial3Api::class,
@@ -116,6 +113,7 @@ fun WorkspaceEditorMainPane(
   autoClosePairsEnabled: Boolean = true,
   isCompactScreen: Boolean = false,
   isImeVisible: Boolean = false,
+  onOpenNavigationDrawer: (() -> Unit)? = null,
   modifier: Modifier = Modifier,
 ) {
   val hasPhysicalKeyboard = mediaQuery { keyboardKind == UiMediaScope.KeyboardKind.Physical }
@@ -123,6 +121,7 @@ fun WorkspaceEditorMainPane(
   var forceShowTouchToolbar by rememberSaveable { mutableStateOf(false) }
   var selectedFileTab by rememberSaveable(score.id) { mutableStateOf(score.mainFileName) }
   val symbolToolbarScrollState = rememberScrollState()
+  val fileTabScrollState = rememberScrollState()
 
   var scoreMenuExpanded by remember { mutableStateOf(false) }
   var partMenuForPath by remember { mutableStateOf<String?>(null) }
@@ -241,36 +240,194 @@ fun WorkspaceEditorMainPane(
           else -> false
         }
       },
-    verticalArrangement = Arrangement.spacedBy(if (isCompactTyping) 4.dp else 8.dp),
+    verticalArrangement = Arrangement.spacedBy(if (isCompactTyping) 4.dp else 6.dp),
   ) {
-    FlexBox(
-      config = {
-        wrap(FlexWrap.Wrap)
-        alignItems(FlexAlignItems.Center)
-        gap(if (isCompactTyping) 4.dp else 8.dp)
-      },
-      modifier = Modifier.fillMaxWidth(),
-    ) {
+    // Row 1: Single-line workspace header with progressive overflow into ⋮ as width narrows.
+    BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+      val showInlineHistory = maxWidth >= 340.dp
+      val showFullPreviewLabel = maxWidth >= 290.dp
+      val showInlineFeatureButtons = maxWidth >= 520.dp
+
       Row(
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
-        modifier = Modifier.flex { grow(1f) },
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        modifier = Modifier.fillMaxWidth(),
       ) {
+        if (onOpenNavigationDrawer != null) {
+          TooltipBox(
+            positionProvider = TooltipDefaults.rememberTooltipPositionProvider(
+              positioning = TooltipAnchorPosition.Below,
+            ),
+            tooltip = { PlainTooltip { Text("Open navigation menu") } },
+            state = rememberTooltipState(),
+          ) {
+            OutlinedButton(
+              onClick = onOpenNavigationDrawer,
+              border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+              contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+              modifier = Modifier
+                .defaultMinSize(minWidth = 32.dp, minHeight = 30.dp)
+                .height(30.dp)
+                .semantics { contentDescription = "Open navigation menu" }
+                .pointerHoverIcon(PointerIcon.Hand),
+            ) {
+              Text("☰", style = MaterialTheme.typography.titleSmall)
+            }
+          }
+        }
+
         Text(
           text = score.title,
           style = if (isCompactTyping) MaterialTheme.typography.titleSmall else MaterialTheme.typography.titleMedium,
           maxLines = 1,
           overflow = TextOverflow.Ellipsis,
-          modifier = Modifier.weight(1f, fill = false),
+          modifier = Modifier.weight(1f),
         )
+
+        if (showInlineHistory) {
+          val historyBorderColor = if (editorState.canUndo) {
+            MaterialTheme.colorScheme.outline
+          } else {
+            MaterialTheme.colorScheme.outlineVariant
+          }
+          val redoBorderColor = if (editorState.canRedo) {
+            MaterialTheme.colorScheme.outline
+          } else {
+            MaterialTheme.colorScheme.outlineVariant
+          }
+          TooltipBox(
+            positionProvider = TooltipDefaults.rememberTooltipPositionProvider(
+              positioning = TooltipAnchorPosition.Below,
+            ),
+            tooltip = { PlainTooltip { Text("Undo (Ctrl+Z)") } },
+            state = rememberTooltipState(),
+          ) {
+            OutlinedButton(
+              onClick = { editorState.undo() },
+              enabled = editorState.canUndo,
+              border = BorderStroke(1.dp, historyBorderColor),
+              contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+              modifier = Modifier
+                .defaultMinSize(minWidth = 32.dp, minHeight = 30.dp)
+                .height(30.dp)
+                .semantics { contentDescription = "Undo edit" }
+                .pointerHoverIcon(if (editorState.canUndo) PointerIcon.Hand else PointerIcon.Default),
+            ) {
+              Text(
+                text = "↶",
+                style = MaterialTheme.typography.titleSmall,
+                color = if (editorState.canUndo) {
+                  MaterialTheme.colorScheme.onSurface
+                } else {
+                  MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
+                },
+              )
+            }
+          }
+
+          TooltipBox(
+            positionProvider = TooltipDefaults.rememberTooltipPositionProvider(
+              positioning = TooltipAnchorPosition.Below,
+            ),
+            tooltip = { PlainTooltip { Text("Redo (Ctrl+Shift+Z)") } },
+            state = rememberTooltipState(),
+          ) {
+            OutlinedButton(
+              onClick = { editorState.redo() },
+              enabled = editorState.canRedo,
+              border = BorderStroke(1.dp, redoBorderColor),
+              contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+              modifier = Modifier
+                .defaultMinSize(minWidth = 32.dp, minHeight = 30.dp)
+                .height(30.dp)
+                .semantics { contentDescription = "Redo edit" }
+                .pointerHoverIcon(if (editorState.canRedo) PointerIcon.Hand else PointerIcon.Default),
+            ) {
+              Text(
+                text = "↷",
+                style = MaterialTheme.typography.titleSmall,
+                color = if (editorState.canRedo) {
+                  MaterialTheme.colorScheme.onSurface
+                } else {
+                  MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
+                },
+              )
+            }
+          }
+        }
+
+        TooltipBox(
+          positionProvider = TooltipDefaults.rememberTooltipPositionProvider(
+            positioning = TooltipAnchorPosition.Below,
+          ),
+          tooltip = { PlainTooltip { Text("Compile and preview sheet music (Ctrl+Enter)") } },
+          state = rememberTooltipState(),
+        ) {
+          Button(
+            onClick = onCompileAndPreview,
+            contentPadding = PaddingValues(
+              horizontal = if (showFullPreviewLabel) 12.dp else 8.dp,
+              vertical = 0.dp,
+            ),
+            modifier = Modifier
+              .defaultMinSize(minWidth = 36.dp, minHeight = 30.dp)
+              .height(30.dp)
+              .semantics { contentDescription = "Compile and preview sheet music" }
+              .pointerHoverIcon(PointerIcon.Hand),
+          ) {
+            Text(
+              text = if (showFullPreviewLabel) "▶ Preview" else "▶",
+              style = MaterialTheme.typography.labelMedium,
+            )
+          }
+        }
+
+        if (FrogPondFeatureFlags.enableAiAssistant && showInlineFeatureButtons) {
+          FilledTonalButton(
+            onClick = onOpenAiAssistant,
+            enabled = isOnline && geminiConfigured,
+            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+            modifier = Modifier
+              .defaultMinSize(minWidth = 36.dp, minHeight = 30.dp)
+              .height(30.dp)
+              .pointerHoverIcon(
+                if (isOnline && geminiConfigured) PointerIcon.Hand else PointerIcon.Default,
+              ),
+          ) {
+            Text(
+              text = if (isOnline) "✨ AI compose" else "✨ AI (offline)",
+              style = MaterialTheme.typography.labelMedium,
+            )
+          }
+        }
+
+        if (FrogPondFeatureFlags.enableCloudSync && showInlineFeatureButtons) {
+          OutlinedButton(
+            onClick = onCommitToGitHub,
+            enabled = isOnline,
+            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+            modifier = Modifier
+              .defaultMinSize(minWidth = 36.dp, minHeight = 30.dp)
+              .height(30.dp)
+              .pointerHoverIcon(
+                if (isOnline) PointerIcon.Hand else PointerIcon.Default,
+              ),
+          ) {
+            Text(
+              text = if (score.isSyncedToGitHub) "GitHub ✓" else "Commit to GitHub",
+              style = MaterialTheme.typography.labelMedium,
+            )
+          }
+        }
+
         Box {
           OutlinedButton(
             onClick = { scoreMenuExpanded = true },
             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
             contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
             modifier = Modifier
-              .defaultMinSize(minWidth = 32.dp, minHeight = 28.dp)
-              .height(28.dp)
+              .defaultMinSize(minWidth = 32.dp, minHeight = 30.dp)
+              .height(30.dp)
               .semantics { contentDescription = "Score project actions" }
               .pointerHoverIcon(PointerIcon.Hand),
           ) {
@@ -280,6 +437,45 @@ fun WorkspaceEditorMainPane(
             expanded = scoreMenuExpanded,
             onDismissRequest = { scoreMenuExpanded = false },
           ) {
+            if (!showInlineHistory) {
+              DropdownMenuItem(
+                text = { Text("Undo", style = MaterialTheme.typography.bodyLarge) },
+                enabled = editorState.canUndo,
+                onClick = {
+                  scoreMenuExpanded = false
+                  editorState.undo()
+                },
+              )
+              DropdownMenuItem(
+                text = { Text("Redo", style = MaterialTheme.typography.bodyLarge) },
+                enabled = editorState.canRedo,
+                onClick = {
+                  scoreMenuExpanded = false
+                  editorState.redo()
+                },
+              )
+              HorizontalDivider()
+            }
+            if (FrogPondFeatureFlags.enableAiAssistant && !showInlineFeatureButtons) {
+              DropdownMenuItem(
+                text = { Text("AI compose", style = MaterialTheme.typography.bodyLarge) },
+                enabled = isOnline && geminiConfigured,
+                onClick = {
+                  scoreMenuExpanded = false
+                  onOpenAiAssistant()
+                },
+              )
+            }
+            if (FrogPondFeatureFlags.enableCloudSync && !showInlineFeatureButtons) {
+              DropdownMenuItem(
+                text = { Text("Commit to GitHub", style = MaterialTheme.typography.bodyLarge) },
+                enabled = isOnline,
+                onClick = {
+                  scoreMenuExpanded = false
+                  onCommitToGitHub()
+                },
+              )
+            }
             DropdownMenuItem(
               text = { Text("Share LilyPond source", style = MaterialTheme.typography.bodyLarge) },
               onClick = {
@@ -317,285 +513,117 @@ fun WorkspaceEditorMainPane(
           }
         }
       }
-
-      // Undo / Redo toolbar buttons (backed by Compose TextFieldState.undoState)
-      Row(
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-      ) {
-        val historyBorderColor = if (editorState.canUndo) {
-          MaterialTheme.colorScheme.outline
-        } else {
-          MaterialTheme.colorScheme.outlineVariant
-        }
-        val redoBorderColor = if (editorState.canRedo) {
-          MaterialTheme.colorScheme.outline
-        } else {
-          MaterialTheme.colorScheme.outlineVariant
-        }
-        TooltipBox(
-          positionProvider = TooltipDefaults.rememberTooltipPositionProvider(
-            positioning = TooltipAnchorPosition.Above,
-          ),
-          tooltip = { PlainTooltip { Text("Undo (Ctrl+Z)") } },
-          state = rememberTooltipState(),
-        ) {
-          OutlinedButton(
-            onClick = { editorState.undo() },
-            enabled = editorState.canUndo,
-            border = BorderStroke(1.dp, historyBorderColor),
-            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
-            modifier = Modifier
-              .defaultMinSize(minWidth = 34.dp, minHeight = 30.dp)
-              .height(if (isCompactTyping) 30.dp else 34.dp)
-              .semantics { contentDescription = "Undo edit" }
-              .pointerHoverIcon(if (editorState.canUndo) PointerIcon.Hand else PointerIcon.Default),
-          ) {
-            Text(
-              text = "↶",
-              style = MaterialTheme.typography.titleSmall,
-              color = if (editorState.canUndo) {
-                MaterialTheme.colorScheme.onSurface
-              } else {
-                MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
-              },
-            )
-          }
-        }
-
-        TooltipBox(
-          positionProvider = TooltipDefaults.rememberTooltipPositionProvider(
-            positioning = TooltipAnchorPosition.Above,
-          ),
-          tooltip = { PlainTooltip { Text("Redo (Ctrl+Shift+Z)") } },
-          state = rememberTooltipState(),
-        ) {
-          OutlinedButton(
-            onClick = { editorState.redo() },
-            enabled = editorState.canRedo,
-            border = BorderStroke(1.dp, redoBorderColor),
-            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
-            modifier = Modifier
-              .defaultMinSize(minWidth = 34.dp, minHeight = 30.dp)
-              .height(if (isCompactTyping) 30.dp else 34.dp)
-              .semantics { contentDescription = "Redo edit" }
-              .pointerHoverIcon(if (editorState.canRedo) PointerIcon.Hand else PointerIcon.Default),
-          ) {
-            Text(
-              text = "↷",
-              style = MaterialTheme.typography.titleSmall,
-              color = if (editorState.canRedo) {
-                MaterialTheme.colorScheme.onSurface
-              } else {
-                MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
-              },
-            )
-          }
-        }
-      }
-
-      TooltipBox(
-        positionProvider = TooltipDefaults.rememberTooltipPositionProvider(
-          positioning = TooltipAnchorPosition.Above,
-        ),
-        tooltip = { PlainTooltip { Text("Compile and preview sheet music (Ctrl+Enter)") } },
-        state = rememberTooltipState(),
-      ) {
-        Button(
-          onClick = onCompileAndPreview,
-          contentPadding = if (isCompactTyping) {
-            PaddingValues(horizontal = 10.dp, vertical = 0.dp)
-          } else {
-            PaddingValues(horizontal = 16.dp, vertical = 8.dp)
-          },
-          modifier = Modifier
-            .then(
-              if (isCompactTyping) {
-                Modifier
-                  .defaultMinSize(minWidth = 40.dp, minHeight = 30.dp)
-                  .height(30.dp)
-              } else {
-                Modifier
-              },
-            )
-            .pointerHoverIcon(PointerIcon.Hand),
-        ) {
-          Text(
-            text = if (isCompactTyping) "▶ Preview" else "▶ Preview PDF & MIDI",
-            style = if (isCompactTyping) MaterialTheme.typography.labelMedium else MaterialTheme.typography.labelLarge,
-          )
-        }
-      }
-
-      if (FrogPondFeatureFlags.enableAiAssistant) {
-        TooltipBox(
-          positionProvider = TooltipDefaults.rememberTooltipPositionProvider(
-            positioning = TooltipAnchorPosition.Above,
-          ),
-          tooltip = {
-            PlainTooltip {
-              Text(
-                if (!isOnline) {
-                  "AI composition unavailable while offline"
-                } else if (!geminiConfigured) {
-                  "Configure Gemini API key in Settings first"
-                } else {
-                  "Open Gemini AI composition assistant (Ctrl+I)"
-                },
-              )
-            }
-          },
-          state = rememberTooltipState(),
-        ) {
-          FilledTonalButton(
-            onClick = onOpenAiAssistant,
-            enabled = isOnline && geminiConfigured,
-            modifier = Modifier.pointerHoverIcon(
-              if (isOnline && geminiConfigured) PointerIcon.Hand else PointerIcon.Default,
-            ),
-          ) {
-            Text(
-              text = if (isOnline) "✨ AI compose" else "✨ AI (offline)",
-              style = MaterialTheme.typography.labelLarge,
-            )
-          }
-        }
-      }
-
-      if (FrogPondFeatureFlags.enableCloudSync) {
-        TooltipBox(
-          positionProvider = TooltipDefaults.rememberTooltipPositionProvider(
-            positioning = TooltipAnchorPosition.Above,
-          ),
-          tooltip = {
-            PlainTooltip {
-              Text(
-                if (isOnline) {
-                  "Commit project & PDF/MIDI to GitHub FrogPondScores (Ctrl+Shift+G)"
-                } else {
-                  "Connect to the internet to commit to GitHub"
-                },
-              )
-            }
-          },
-          state = rememberTooltipState(),
-        ) {
-          OutlinedButton(
-            onClick = onCommitToGitHub,
-            enabled = isOnline,
-            modifier = Modifier.pointerHoverIcon(
-              if (isOnline) PointerIcon.Hand else PointerIcon.Default,
-            ),
-          ) {
-            Text(if (score.isSyncedToGitHub) "GitHub ✓" else "Commit to GitHub")
-          }
-        }
-      }
     }
 
-    // File tabs for main score + parts/*.ly management (+ Part, Rename Part, Delete Part).
-    // On compact phones while actively typing in a single-file score, collapse this row to give
-    // more vertical height to the code editor (multi-part scores keep it visible for tab switching).
+    // Row 2: Slim single-line file tab strip + compact physical-keyboard symbol bar toggle.
     if (!isCompactTyping || allFiles.size > 1) {
-      FlexBox(
-        config = {
-          wrap(FlexWrap.Wrap)
-          alignItems(FlexAlignItems.Center)
-          gap(6.dp)
-        },
+      Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
         modifier = Modifier.fillMaxWidth(),
       ) {
-        allFiles.forEach { fileName ->
-          val isActive = fileName == activeFile
-          val isPartFile = fileName != score.mainFileName
-          Box {
-            AssistChip(
-              onClick = {
-                if (isActive && isPartFile) {
-                  partMenuForPath = fileName
-                } else {
-                  selectedFileTab = fileName
+        Row(
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(6.dp),
+          modifier = Modifier
+            .weight(1f)
+            .horizontalScroll(fileTabScrollState),
+        ) {
+          allFiles.forEach { fileName ->
+            val isActive = fileName == activeFile
+            val isPartFile = fileName != score.mainFileName
+            Box {
+              AssistChip(
+                onClick = {
+                  if (isActive && isPartFile) {
+                    partMenuForPath = fileName
+                  } else {
+                    selectedFileTab = fileName
+                  }
+                },
+                label = {
+                  Text(
+                    text = when {
+                      isActive && isPartFile -> "● $fileName ▾"
+                      isActive -> "● $fileName"
+                      else -> fileName
+                    },
+                    fontFamily = FontFamily.Monospace,
+                    style = MaterialTheme.typography.labelMedium,
+                  )
+                },
+                modifier = Modifier
+                  .height(30.dp)
+                  .pointerHoverIcon(PointerIcon.Hand),
+              )
+              if (isPartFile) {
+                DropdownMenu(
+                  expanded = partMenuForPath == fileName,
+                  onDismissRequest = { partMenuForPath = null },
+                ) {
+                  DropdownMenuItem(
+                    text = { Text("Rename part…", style = MaterialTheme.typography.bodyLarge) },
+                    onClick = {
+                      partMenuForPath = null
+                      partToRename = fileName
+                    },
+                  )
+                  DropdownMenuItem(
+                    text = {
+                      Text(
+                        text = "Delete part…",
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = MaterialTheme.colorScheme.error,
+                      )
+                    },
+                    onClick = {
+                      partMenuForPath = null
+                      partToDelete = fileName
+                    },
+                  )
                 }
-              },
-              label = {
-                Text(
-                  text = when {
-                    isActive && isPartFile -> "● $fileName ▾"
-                    isActive -> "● $fileName"
-                    else -> fileName
-                  },
-                  fontFamily = FontFamily.Monospace,
-                )
-              },
-              modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
-            )
-            if (isPartFile) {
-              DropdownMenu(
-                expanded = partMenuForPath == fileName,
-                onDismissRequest = { partMenuForPath = null },
-              ) {
-                DropdownMenuItem(
-                  text = { Text("Rename part…", style = MaterialTheme.typography.bodyLarge) },
-                  onClick = {
-                    partMenuForPath = null
-                    partToRename = fileName
-                  },
-                )
-                DropdownMenuItem(
-                  text = {
-                    Text(
-                      text = "Delete part…",
-                      style = MaterialTheme.typography.bodyLarge,
-                      color = MaterialTheme.colorScheme.error,
-                    )
-                  },
-                  onClick = {
-                    partMenuForPath = null
-                    partToDelete = fileName
-                  },
-                )
               }
             }
           }
+
+          AssistChip(
+            onClick = { showAddPartDialog = true },
+            label = { Text("+ Add part", style = MaterialTheme.typography.labelMedium) },
+            modifier = Modifier
+              .height(30.dp)
+              .pointerHoverIcon(PointerIcon.Hand),
+          )
         }
 
-        AssistChip(
-          onClick = { showAddPartDialog = true },
-          label = { Text("+ Add part", style = MaterialTheme.typography.labelLarge) },
-          modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
-        )
-      }
-    }
-
-    // Status & cursor bar
-    Row(
-      modifier = Modifier.fillMaxWidth(),
-      horizontalArrangement = Arrangement.spacedBy(8.dp),
-      verticalAlignment = Alignment.CenterVertically,
-    ) {
-      Text(
-        text = buildString {
-          append("Ln $cursorLine, Col $cursorColumn")
-          if (statusBanner.isNotBlank()) append(" • $statusBanner")
-        },
-        style = MaterialTheme.typography.labelSmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-        maxLines = 1,
-        overflow = TextOverflow.Ellipsis,
-        modifier = Modifier.weight(1f, fill = false),
-      )
-      SaveStatusLabel(saveStatus)
-      if (hasPhysicalKeyboard) {
-        AssistChip(
-          onClick = { forceShowTouchToolbar = !forceShowTouchToolbar },
-          label = {
-            Text(
-              if (forceShowTouchToolbar) "Hide symbol bar" else "Physical keyboard active (show symbols)",
-              style = MaterialTheme.typography.labelSmall,
+        if (hasPhysicalKeyboard) {
+          TooltipBox(
+            positionProvider = TooltipDefaults.rememberTooltipPositionProvider(
+              positioning = TooltipAnchorPosition.Below,
+            ),
+            tooltip = {
+              PlainTooltip {
+                Text(
+                  if (forceShowTouchToolbar) "Hide touch quick-symbol bar" else "Show touch quick-symbol bar",
+                )
+              }
+            },
+            state = rememberTooltipState(),
+          ) {
+            AssistChip(
+              onClick = { forceShowTouchToolbar = !forceShowTouchToolbar },
+              label = {
+                Text(
+                  text = if (forceShowTouchToolbar) "Hide ⌨" else "⌨ {}",
+                  style = MaterialTheme.typography.labelSmall,
+                )
+              },
+              modifier = Modifier
+                .height(30.dp)
+                .semantics { contentDescription = "Toggle quick-symbol bar" }
+                .pointerHoverIcon(PointerIcon.Hand),
             )
-          },
-          modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
-        )
+          }
+        }
       }
     }
 
@@ -652,6 +680,28 @@ fun WorkspaceEditorMainPane(
           .weight(1f)
           .fillMaxWidth(),
       )
+    }
+
+    // Slim IDE-style bottom status footer (reclaims top space and avoids truncation)
+    Row(
+      modifier = Modifier
+        .fillMaxWidth()
+        .padding(top = 2.dp),
+      horizontalArrangement = Arrangement.spacedBy(8.dp),
+      verticalAlignment = Alignment.CenterVertically,
+    ) {
+      Text(
+        text = buildString {
+          append("Ln $cursorLine, Col $cursorColumn")
+          if (statusBanner.isNotBlank()) append(" • $statusBanner")
+        },
+        style = MaterialTheme.typography.labelSmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+        modifier = Modifier.weight(1f),
+      )
+      SaveStatusLabel(saveStatus)
     }
 
     // Quick-Symbol Toolbar: slim keyboard accessory strip docked flush above the soft keyboard
