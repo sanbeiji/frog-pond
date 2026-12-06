@@ -2,6 +2,12 @@ package com.frogpond.editor.preview
 
 import kotlin.math.roundToInt
 
+enum class PdfFitMode {
+  FitWidth,
+  FitPage,
+  Custom,
+}
+
 data class PageRectPx(
   val pageIndex: Int,
   val topPx: Float,
@@ -21,22 +27,22 @@ data class PdfContentLayout(
  * Pure-Kotlin 2D viewport math for zoomed, panned, and multi-page PDF sheet music rendering.
  */
 object PdfViewportMath {
-  const val MIN_ZOOM = 0.50f
+  const val MIN_ZOOM = 0.35f
   const val MAX_ZOOM = 3.00f
   const val ZOOM_STEP = 0.25f
 
   fun computePageLayout(
     pages: List<PdfPageDimension>,
-    viewportWidthPx: Float,
+    referenceWidthPx: Float,
     zoom: Float,
     pageGapPx: Float,
     verticalPaddingPx: Float,
   ): PdfContentLayout {
-    if (pages.isEmpty() || viewportWidthPx <= 0f) {
+    if (pages.isEmpty() || referenceWidthPx <= 0f) {
       return PdfContentLayout(emptyList(), 0f, 0f)
     }
     val clampedZoom = zoom.coerceIn(MIN_ZOOM, MAX_ZOOM)
-    val pageWidth = viewportWidthPx * clampedZoom
+    val pageWidth = referenceWidthPx * clampedZoom
     val rects = ArrayList<PageRectPx>(pages.size)
     var y = verticalPaddingPx
     pages.forEachIndexed { idx, page ->
@@ -100,6 +106,46 @@ object PdfViewportMath {
     return safeX to safeY
   }
 
+  fun adjustScrollForViewportResize(
+    oldViewportWidthPx: Float,
+    oldViewportHeightPx: Float,
+    newViewportWidthPx: Float,
+    newViewportHeightPx: Float,
+    scrollX: Float,
+    scrollY: Float,
+    contentWidthPx: Float,
+    contentHeightPx: Float,
+  ): Pair<Float, Float> {
+    if (oldViewportWidthPx <= 0f || oldViewportHeightPx <= 0f) {
+      return clampScroll(
+        scrollX = scrollX,
+        scrollY = scrollY,
+        contentWidthPx = contentWidthPx,
+        contentHeightPx = contentHeightPx,
+        viewportWidthPx = newViewportWidthPx,
+        viewportHeightPx = newViewportHeightPx,
+      )
+    }
+    val oldCenterDocX = if (contentWidthPx <= oldViewportWidthPx) {
+      contentWidthPx * 0.5f
+    } else {
+      scrollX + oldViewportWidthPx * 0.5f
+    }
+    val oldCenterDocY = if (contentHeightPx <= oldViewportHeightPx) {
+      contentHeightPx * 0.5f
+    } else {
+      scrollY + oldViewportHeightPx * 0.5f
+    }
+    return clampScroll(
+      scrollX = oldCenterDocX - newViewportWidthPx * 0.5f,
+      scrollY = oldCenterDocY - newViewportHeightPx * 0.5f,
+      contentWidthPx = contentWidthPx,
+      contentHeightPx = contentHeightPx,
+      viewportWidthPx = newViewportWidthPx,
+      viewportHeightPx = newViewportHeightPx,
+    )
+  }
+
   fun zoomAroundFocalPoint(
     oldZoom: Float,
     newZoom: Float,
@@ -108,14 +154,17 @@ object PdfViewportMath {
     scrollX: Float,
     scrollY: Float,
     pages: List<PdfPageDimension>,
+    referenceWidthPx: Float,
     viewportWidthPx: Float,
     viewportHeightPx: Float,
     pageGapPx: Float,
     verticalPaddingPx: Float,
   ): Pair<Float, Float> {
-    if (pages.isEmpty() || viewportWidthPx <= 0f || viewportHeightPx <= 0f) return 0f to 0f
-    val oldLayout = computePageLayout(pages, viewportWidthPx, oldZoom, pageGapPx, verticalPaddingPx)
-    val newLayout = computePageLayout(pages, viewportWidthPx, newZoom, pageGapPx, verticalPaddingPx)
+    if (pages.isEmpty() || referenceWidthPx <= 0f || viewportWidthPx <= 0f || viewportHeightPx <= 0f) {
+      return 0f to 0f
+    }
+    val oldLayout = computePageLayout(pages, referenceWidthPx, oldZoom, pageGapPx, verticalPaddingPx)
+    val newLayout = computePageLayout(pages, referenceWidthPx, newZoom, pageGapPx, verticalPaddingPx)
 
     val oldLeft = pageLeftPx(oldLayout.contentWidthPx, viewportWidthPx, scrollX)
     val relX = (focalX - oldLeft) / oldLayout.contentWidthPx.coerceAtLeast(1f)

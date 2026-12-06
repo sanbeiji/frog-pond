@@ -66,6 +66,7 @@ class PdfViewportMathTest {
       scrollX = oldScrollX,
       scrollY = oldScrollY,
       pages = twoPages,
+      referenceWidthPx = viewportW,
       viewportWidthPx = viewportW,
       viewportHeightPx = viewportH,
       pageGapPx = gap,
@@ -85,9 +86,56 @@ class PdfViewportMathTest {
 
   @Test
   fun currentVisiblePageOneBased_tracksPageTransitionsAcrossScroll() {
-    val layout = PdfViewportMath.computePageLayout(twoPages, viewportWidthPx = 800f, zoom = 1.0f, pageGapPx = 10f, verticalPaddingPx = 4f)
+    val layout = PdfViewportMath.computePageLayout(twoPages, referenceWidthPx = 800f, zoom = 1.0f, pageGapPx = 10f, verticalPaddingPx = 4f)
     assertEquals(1, PdfViewportMath.currentVisiblePageOneBased(layout, scrollY = 0f, viewportHeightPx = 600f))
     val page2Top = layout.pages[1].topPx
     assertEquals(2, PdfViewportMath.currentVisiblePageOneBased(layout, scrollY = page2Top, viewportHeightPx = 600f))
+  }
+
+  @Test
+  fun computePageLayout_preservesAspectRatioAndDecouplesFromViewportWidth() {
+    val layout = PdfViewportMath.computePageLayout(
+      pages = listOf(letterPage),
+      referenceWidthPx = 1000f,
+      zoom = 2.07f,
+      pageGapPx = 10f,
+      verticalPaddingPx = 4f,
+    )
+    val page = layout.pages.single()
+    assertEquals(2070f, page.widthPx, 0.1f)
+    assertEquals(2070f / letterPage.aspectRatio, page.heightPx, 0.1f)
+    assertEquals(letterPage.aspectRatio, page.widthPx / page.heightPx, 0.0001f)
+  }
+
+  @Test
+  fun adjustScrollForViewportResize_keepsDocumentCenterAnchored() {
+    // 2000 x 2600 document; old viewport 1000 x 800 scrolled to (500, 400) -> center is (1000, 800).
+    // Resize viewport narrower to 600 x 800 -> new scrollX should be 1000 - 300 = 700, scrollY = 400.
+    val (nextX, nextY) = PdfViewportMath.adjustScrollForViewportResize(
+      oldViewportWidthPx = 1000f,
+      oldViewportHeightPx = 800f,
+      newViewportWidthPx = 600f,
+      newViewportHeightPx = 800f,
+      scrollX = 500f,
+      scrollY = 400f,
+      contentWidthPx = 2000f,
+      contentHeightPx = 2600f,
+    )
+    assertEquals(700f, nextX, 0.1f)
+    assertEquals(400f, nextY, 0.1f)
+
+    // Resize wider to 1400 x 800 -> center stays (1000, 800) -> new scrollX = 1000 - 700 = 300.
+    val (widerX, widerY) = PdfViewportMath.adjustScrollForViewportResize(
+      oldViewportWidthPx = 600f,
+      oldViewportHeightPx = 800f,
+      newViewportWidthPx = 1400f,
+      newViewportHeightPx = 800f,
+      scrollX = nextX,
+      scrollY = nextY,
+      contentWidthPx = 2000f,
+      contentHeightPx = 2600f,
+    )
+    assertEquals(300f, widerX, 0.1f)
+    assertEquals(400f, widerY, 0.1f)
   }
 }

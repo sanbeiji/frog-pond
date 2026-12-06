@@ -20,11 +20,11 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
@@ -58,11 +58,12 @@ import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import com.frogpond.editor.model.ScoreNoteBox
 import com.frogpond.editor.model.ScoreProject
@@ -192,17 +193,21 @@ internal class PdfDocumentSession private constructor(
       BoundedPdfBitmapCache.get(key)?.let { return@withLock it.asImageBitmap() }
 
       renderer.openPage(pageIndex).use { page ->
-        val rawW = (page.width * scaleMultiplier).coerceAtLeast(1190)
-        val rawH = (page.height * scaleMultiplier).coerceAtLeast(1684)
+        val pageW = page.width.coerceAtLeast(1).toDouble()
+        val pageH = page.height.coerceAtLeast(1).toDouble()
+        // Scale both axes uniformly so Letter, A4, or custom paper sizes never stretch.
+        val uniformScale = maxOf(scaleMultiplier.toDouble(), 1190.0 / pageW, 1684.0 / pageH)
+        val rawW = pageW * uniformScale
+        val rawH = pageH * uniformScale
         // Cap single-page allocation to ~8.5 MP (~34 MiB ARGB_8888) so huge paper sizes never OOM.
         val maxPixels = 8_500_000.0
-        val clamp = if (rawW.toDouble() * rawH.toDouble() > maxPixels) {
-          sqrt(maxPixels / (rawW.toDouble() * rawH.toDouble()))
+        val clamp = if (rawW * rawH > maxPixels) {
+          sqrt(maxPixels / (rawW * rawH))
         } else {
           1.0
         }
-        val renderW = (rawW * clamp).roundToInt().coerceAtLeast(595)
-        val renderH = (rawH * clamp).roundToInt().coerceAtLeast(842)
+        val renderW = (rawW * clamp).roundToInt().coerceAtLeast(1)
+        val renderH = (rawH * clamp).roundToInt().coerceAtLeast(1)
 
         val bmp = Bitmap.createBitmap(renderW, renderH, Bitmap.Config.ARGB_8888)
         bmp.eraseColor(android.graphics.Color.WHITE)
@@ -273,12 +278,16 @@ fun ZoomControlStrip(
   currentPageOneBased: Int,
   totalPages: Int,
   zoom: Float,
+  fitMode: PdfFitMode = PdfFitMode.FitWidth,
   onZoomChange: (Float) -> Unit,
-  onFitPage: () -> Unit = {},
+  onSelectFitWidth: () -> Unit = {},
+  onSelectFitPage: () -> Unit = {},
   showZoomButtons: Boolean = true,
   showFitButton: Boolean = true,
   modifier: Modifier = Modifier,
 ) {
+  var fitMenuExpanded by remember { mutableStateOf(false) }
+
   Row(
     modifier = modifier,
     verticalAlignment = Alignment.CenterVertically,
@@ -318,7 +327,7 @@ fun ZoomControlStrip(
     }
 
     OutlinedButton(
-      onClick = { onZoomChange(1.0f) },
+      onClick = onSelectFitWidth,
       contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
       modifier = Modifier
         .defaultMinSize(minWidth = 44.dp, minHeight = 28.dp)
@@ -353,16 +362,47 @@ fun ZoomControlStrip(
     }
 
     if (showFitButton) {
-      OutlinedButton(
-        onClick = onFitPage,
-        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
-        modifier = Modifier
-          .defaultMinSize(minWidth = 34.dp, minHeight = 28.dp)
-          .height(28.dp)
-          .pointerHoverIcon(PointerIcon.Hand)
-          .semantics { contentDescription = "Fit page in viewport" },
-      ) {
-        Text("Fit", style = MaterialTheme.typography.labelSmall)
+      Box {
+        OutlinedButton(
+          onClick = { fitMenuExpanded = true },
+          contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+          modifier = Modifier
+            .defaultMinSize(minWidth = 42.dp, minHeight = 28.dp)
+            .height(28.dp)
+            .pointerHoverIcon(PointerIcon.Hand)
+            .semantics { contentDescription = "Fit mode menu" },
+        ) {
+          Text("Fit ▾", style = MaterialTheme.typography.labelSmall)
+        }
+        DropdownMenu(
+          expanded = fitMenuExpanded,
+          onDismissRequest = { fitMenuExpanded = false },
+        ) {
+          DropdownMenuItem(
+            text = {
+              Text(
+                text = if (fitMode == PdfFitMode.FitWidth) "✓ Fit width" else "Fit width",
+                style = MaterialTheme.typography.bodyLarge,
+              )
+            },
+            onClick = {
+              fitMenuExpanded = false
+              onSelectFitWidth()
+            },
+          )
+          DropdownMenuItem(
+            text = {
+              Text(
+                text = if (fitMode == PdfFitMode.FitPage) "✓ Fit page" else "Fit page",
+                style = MaterialTheme.typography.bodyLarge,
+              )
+            },
+            onClick = {
+              fitMenuExpanded = false
+              onSelectFitPage()
+            },
+          )
+        }
       }
     }
   }
@@ -375,8 +415,10 @@ fun ZoomableMultiPagePdfPreview(
   selectedLine: Int,
   selectedColumn: Int,
   zoom: Float,
+  fitMode: PdfFitMode = PdfFitMode.FitWidth,
   onZoomChange: (Float) -> Unit,
-  fitPageRequestNonce: Int = 0,
+  onFitModeChange: (PdfFitMode) -> Unit = {},
+  fitRequestNonce: Int = 0,
   invertColors: Boolean = false,
   onVisiblePageChanged: (currentPageOneBased: Int, totalPages: Int) -> Unit,
   onPointAndClickNote: (ScoreNoteBox) -> Unit,
@@ -435,15 +477,22 @@ fun ZoomableMultiPagePdfPreview(
   var scrollY by remember(score.id) { mutableFloatStateOf(0f) }
   var viewportWidthPx by remember { mutableFloatStateOf(0f) }
   var viewportHeightPx by remember { mutableFloatStateOf(0f) }
+  var referenceWidthPx by remember(score.id) { mutableFloatStateOf(0f) }
+  var prevViewportWidthPx by remember(score.id) { mutableFloatStateOf(0f) }
+  var prevViewportHeightPx by remember(score.id) { mutableFloatStateOf(0f) }
   var appliedZoom by remember(score.id) { mutableFloatStateOf(zoom) }
 
   val latestZoom by rememberUpdatedState(zoom)
+  val latestFitMode by rememberUpdatedState(fitMode)
   val latestOnZoomChange by rememberUpdatedState(onZoomChange)
+  val latestOnFitModeChange by rememberUpdatedState(onFitModeChange)
 
-  val contentLayout = remember(activeSession, viewportWidthPx, appliedZoom, pageGapPx, verticalPaddingPx) {
+  val effectiveRefWidthPx = if (referenceWidthPx > 0f) referenceWidthPx else viewportWidthPx
+
+  val contentLayout = remember(activeSession, effectiveRefWidthPx, appliedZoom, pageGapPx, verticalPaddingPx) {
     PdfViewportMath.computePageLayout(
       pages = activeSession.pages,
-      viewportWidthPx = viewportWidthPx,
+      referenceWidthPx = effectiveRefWidthPx,
       zoom = appliedZoom,
       pageGapPx = pageGapPx,
       verticalPaddingPx = verticalPaddingPx,
@@ -459,44 +508,184 @@ fun ZoomableMultiPagePdfPreview(
     }
   }
 
-  // Handle Fit page action when triggered from header button or overflow menu.
-  LaunchedEffect(fitPageRequestNonce, activeSession, viewportWidthPx, viewportHeightPx) {
-    if (fitPageRequestNonce <= 0 || viewportWidthPx <= 0f || viewportHeightPx <= 0f) return@LaunchedEffect
-    val pageIndex = (currentVisiblePage - 1).coerceIn(0, activeSession.pages.lastIndex)
-    val pageDim = activeSession.pages[pageIndex]
-    val fitZoom = PdfViewportMath.computeFitPageZoom(
-      page = pageDim,
-      viewportWidthPx = viewportWidthPx,
-      viewportHeightPx = viewportHeightPx,
-      verticalPaddingPx = verticalPaddingPx,
-    )
-    val fitLayout = PdfViewportMath.computePageLayout(
-      pages = activeSession.pages,
-      viewportWidthPx = viewportWidthPx,
-      zoom = fitZoom,
-      pageGapPx = pageGapPx,
-      verticalPaddingPx = verticalPaddingPx,
-    )
-    val targetTop = fitLayout.pages.getOrNull(pageIndex)?.topPx ?: verticalPaddingPx
-    val (clampedX, clampedY) = PdfViewportMath.clampScroll(
-      scrollX = 0f,
-      scrollY = targetTop - verticalPaddingPx,
-      contentWidthPx = fitLayout.contentWidthPx,
-      contentHeightPx = fitLayout.contentHeightPx,
-      viewportWidthPx = viewportWidthPx,
-      viewportHeightPx = viewportHeightPx,
-    )
-    appliedZoom = fitZoom
-    scrollX = clampedX
-    scrollY = clampedY
-    if (kotlin.math.abs(latestZoom - fitZoom) > 0.001f) {
-      latestOnZoomChange(fitZoom)
+  // Keep FitWidth/FitPage responsive to viewport resizes (e.g. divider drags), and preserve the
+  // document's physical scale + centered viewport position when resizing in Custom zoom mode.
+  LaunchedEffect(viewportWidthPx, viewportHeightPx, activeSession, fitMode) {
+    if (viewportWidthPx <= 0f || viewportHeightPx <= 0f) return@LaunchedEffect
+    if (referenceWidthPx <= 0f) {
+      referenceWidthPx = viewportWidthPx
+      prevViewportWidthPx = viewportWidthPx
+      prevViewportHeightPx = viewportHeightPx
+      when (fitMode) {
+        PdfFitMode.FitWidth -> {
+          appliedZoom = 1.0f
+          if (kotlin.math.abs(latestZoom - 1.0f) > 0.001f) latestOnZoomChange(1.0f)
+          scrollX = 0f
+          scrollY = 0f
+        }
+        PdfFitMode.FitPage -> {
+          val fitZoom = PdfViewportMath.computeFitPageZoom(
+            page = activeSession.pages.first(),
+            viewportWidthPx = viewportWidthPx,
+            viewportHeightPx = viewportHeightPx,
+            verticalPaddingPx = verticalPaddingPx,
+          )
+          appliedZoom = fitZoom
+          if (kotlin.math.abs(latestZoom - fitZoom) > 0.001f) latestOnZoomChange(fitZoom)
+          scrollX = 0f
+          scrollY = 0f
+        }
+        PdfFitMode.Custom -> Unit
+      }
+      return@LaunchedEffect
+    }
+
+    val resized = kotlin.math.abs(viewportWidthPx - prevViewportWidthPx) > 0.5f ||
+      kotlin.math.abs(viewportHeightPx - prevViewportHeightPx) > 0.5f
+    if (!resized) return@LaunchedEffect
+
+    when (fitMode) {
+      PdfFitMode.FitWidth -> {
+        referenceWidthPx = viewportWidthPx
+        appliedZoom = 1.0f
+        if (kotlin.math.abs(latestZoom - 1.0f) > 0.001f) latestOnZoomChange(1.0f)
+        val resizedLayout = PdfViewportMath.computePageLayout(
+          pages = activeSession.pages,
+          referenceWidthPx = referenceWidthPx,
+          zoom = 1.0f,
+          pageGapPx = pageGapPx,
+          verticalPaddingPx = verticalPaddingPx,
+        )
+        val (_, clampedY) = PdfViewportMath.clampScroll(
+          scrollX = 0f,
+          scrollY = scrollY,
+          contentWidthPx = resizedLayout.contentWidthPx,
+          contentHeightPx = resizedLayout.contentHeightPx,
+          viewportWidthPx = viewportWidthPx,
+          viewportHeightPx = viewportHeightPx,
+        )
+        scrollX = 0f
+        scrollY = clampedY
+      }
+      PdfFitMode.FitPage -> {
+        val pageIndex = (currentVisiblePage - 1).coerceIn(0, activeSession.pages.lastIndex)
+        referenceWidthPx = viewportWidthPx
+        val fitZoom = PdfViewportMath.computeFitPageZoom(
+          page = activeSession.pages[pageIndex],
+          viewportWidthPx = viewportWidthPx,
+          viewportHeightPx = viewportHeightPx,
+          verticalPaddingPx = verticalPaddingPx,
+        )
+        val fitLayout = PdfViewportMath.computePageLayout(
+          pages = activeSession.pages,
+          referenceWidthPx = referenceWidthPx,
+          zoom = fitZoom,
+          pageGapPx = pageGapPx,
+          verticalPaddingPx = verticalPaddingPx,
+        )
+        val targetTop = fitLayout.pages.getOrNull(pageIndex)?.topPx ?: verticalPaddingPx
+        val (cx, cy) = PdfViewportMath.clampScroll(
+          scrollX = 0f,
+          scrollY = targetTop - verticalPaddingPx,
+          contentWidthPx = fitLayout.contentWidthPx,
+          contentHeightPx = fitLayout.contentHeightPx,
+          viewportWidthPx = viewportWidthPx,
+          viewportHeightPx = viewportHeightPx,
+        )
+        appliedZoom = fitZoom
+        scrollX = cx
+        scrollY = cy
+        if (kotlin.math.abs(latestZoom - fitZoom) > 0.001f) latestOnZoomChange(fitZoom)
+      }
+      PdfFitMode.Custom -> {
+        val currentLayout = PdfViewportMath.computePageLayout(
+          pages = activeSession.pages,
+          referenceWidthPx = referenceWidthPx,
+          zoom = appliedZoom,
+          pageGapPx = pageGapPx,
+          verticalPaddingPx = verticalPaddingPx,
+        )
+        val (nextX, nextY) = PdfViewportMath.adjustScrollForViewportResize(
+          oldViewportWidthPx = prevViewportWidthPx,
+          oldViewportHeightPx = prevViewportHeightPx,
+          newViewportWidthPx = viewportWidthPx,
+          newViewportHeightPx = viewportHeightPx,
+          scrollX = scrollX,
+          scrollY = scrollY,
+          contentWidthPx = currentLayout.contentWidthPx,
+          contentHeightPx = currentLayout.contentHeightPx,
+        )
+        scrollX = nextX
+        scrollY = nextY
+      }
+    }
+    prevViewportWidthPx = viewportWidthPx
+    prevViewportHeightPx = viewportHeightPx
+  }
+
+  // Handle explicit Fit width / Fit page menu selections.
+  LaunchedEffect(fitRequestNonce, activeSession) {
+    if (fitRequestNonce <= 0 || viewportWidthPx <= 0f || viewportHeightPx <= 0f) return@LaunchedEffect
+    referenceWidthPx = viewportWidthPx
+    when (latestFitMode) {
+      PdfFitMode.FitWidth -> {
+        val fitLayout = PdfViewportMath.computePageLayout(
+          pages = activeSession.pages,
+          referenceWidthPx = referenceWidthPx,
+          zoom = 1.0f,
+          pageGapPx = pageGapPx,
+          verticalPaddingPx = verticalPaddingPx,
+        )
+        val (_, clampedY) = PdfViewportMath.clampScroll(
+          scrollX = 0f,
+          scrollY = scrollY,
+          contentWidthPx = fitLayout.contentWidthPx,
+          contentHeightPx = fitLayout.contentHeightPx,
+          viewportWidthPx = viewportWidthPx,
+          viewportHeightPx = viewportHeightPx,
+        )
+        appliedZoom = 1.0f
+        scrollX = 0f
+        scrollY = clampedY
+        if (kotlin.math.abs(latestZoom - 1.0f) > 0.001f) latestOnZoomChange(1.0f)
+      }
+      PdfFitMode.FitPage -> {
+        val pageIndex = (currentVisiblePage - 1).coerceIn(0, activeSession.pages.lastIndex)
+        val fitZoom = PdfViewportMath.computeFitPageZoom(
+          page = activeSession.pages[pageIndex],
+          viewportWidthPx = viewportWidthPx,
+          viewportHeightPx = viewportHeightPx,
+          verticalPaddingPx = verticalPaddingPx,
+        )
+        val fitLayout = PdfViewportMath.computePageLayout(
+          pages = activeSession.pages,
+          referenceWidthPx = referenceWidthPx,
+          zoom = fitZoom,
+          pageGapPx = pageGapPx,
+          verticalPaddingPx = verticalPaddingPx,
+        )
+        val targetTop = fitLayout.pages.getOrNull(pageIndex)?.topPx ?: verticalPaddingPx
+        val (cx, cy) = PdfViewportMath.clampScroll(
+          scrollX = 0f,
+          scrollY = targetTop - verticalPaddingPx,
+          contentWidthPx = fitLayout.contentWidthPx,
+          contentHeightPx = fitLayout.contentHeightPx,
+          viewportWidthPx = viewportWidthPx,
+          viewportHeightPx = viewportHeightPx,
+        )
+        appliedZoom = fitZoom
+        scrollX = cx
+        scrollY = cy
+        if (kotlin.math.abs(latestZoom - fitZoom) > 0.001f) latestOnZoomChange(fitZoom)
+      }
+      PdfFitMode.Custom -> Unit
     }
   }
 
-  // Anchor programmatic zoom changes (+ / - / 100%) around the viewport center.
-  LaunchedEffect(zoom, viewportWidthPx, viewportHeightPx, activeSession) {
-    if (viewportWidthPx <= 0f || viewportHeightPx <= 0f) return@LaunchedEffect
+  // Anchor programmatic zoom changes (+ / -) around the viewport center.
+  LaunchedEffect(zoom, activeSession) {
+    val refWidth = if (referenceWidthPx > 0f) referenceWidthPx else viewportWidthPx
+    if (refWidth <= 0f || viewportWidthPx <= 0f || viewportHeightPx <= 0f) return@LaunchedEffect
     val targetZoom = zoom.coerceIn(PdfViewportMath.MIN_ZOOM, PdfViewportMath.MAX_ZOOM)
     if (kotlin.math.abs(targetZoom - appliedZoom) > 0.001f) {
       val (nextX, nextY) = PdfViewportMath.zoomAroundFocalPoint(
@@ -507,6 +696,7 @@ fun ZoomableMultiPagePdfPreview(
         scrollX = scrollX,
         scrollY = scrollY,
         pages = activeSession.pages,
+        referenceWidthPx = refWidth,
         viewportWidthPx = viewportWidthPx,
         viewportHeightPx = viewportHeightPx,
         pageGapPx = pageGapPx,
@@ -515,17 +705,6 @@ fun ZoomableMultiPagePdfPreview(
       appliedZoom = targetZoom
       scrollX = nextX
       scrollY = nextY
-    } else {
-      val (clampedX, clampedY) = PdfViewportMath.clampScroll(
-        scrollX = scrollX,
-        scrollY = scrollY,
-        contentWidthPx = contentLayout.contentWidthPx,
-        contentHeightPx = contentLayout.contentHeightPx,
-        viewportWidthPx = viewportWidthPx,
-        viewportHeightPx = viewportHeightPx,
-      )
-      scrollX = clampedX
-      scrollY = clampedY
     }
   }
 
@@ -539,19 +718,20 @@ fun ZoomableMultiPagePdfPreview(
       .background(MaterialTheme.colorScheme.surfaceContainerLow, RoundedCornerShape(6.dp))
       // Unified 2D pan + focal-point pinch zoom + mouse wheel scroll without intercepting single taps.
       .pointerInput(activeSession, pageGapPx, verticalPaddingPx) {
-        awaitPointerScopeLoop@ while (true) {
+        while (true) {
           awaitPointerEventScope {
             var isDragging = false
             var totalDragDelta = Offset.Zero
             val touchSlop = viewConfiguration.touchSlop
             while (true) {
               val event = awaitPointerEvent(PointerEventPass.Initial)
+              val refW = if (referenceWidthPx > 0f) referenceWidthPx else viewportWidthPx
               if (event.type == PointerEventType.Scroll) {
                 val delta = event.changes.fold(Offset.Zero) { acc, change -> acc + change.scrollDelta }
                 if (delta != Offset.Zero) {
                   val nextLayout = PdfViewportMath.computePageLayout(
                     pages = activeSession.pages,
-                    viewportWidthPx = viewportWidthPx,
+                    referenceWidthPx = refW,
                     zoom = appliedZoom,
                     pageGapPx = pageGapPx,
                     verticalPaddingPx = verticalPaddingPx,
@@ -587,6 +767,10 @@ fun ZoomableMultiPagePdfPreview(
                   PdfViewportMath.MIN_ZOOM,
                   PdfViewportMath.MAX_ZOOM,
                 )
+                if (referenceWidthPx <= 0f && viewportWidthPx > 0f) {
+                  referenceWidthPx = viewportWidthPx
+                }
+                val liveRefW = if (referenceWidthPx > 0f) referenceWidthPx else viewportWidthPx
                 val (zoomedX, zoomedY) = if (kotlin.math.abs(newZoom - oldZoom) > 0.0005f) {
                   PdfViewportMath.zoomAroundFocalPoint(
                     oldZoom = oldZoom,
@@ -596,6 +780,7 @@ fun ZoomableMultiPagePdfPreview(
                     scrollX = scrollX,
                     scrollY = scrollY,
                     pages = activeSession.pages,
+                    referenceWidthPx = liveRefW,
                     viewportWidthPx = viewportWidthPx,
                     viewportHeightPx = viewportHeightPx,
                     pageGapPx = pageGapPx,
@@ -606,7 +791,7 @@ fun ZoomableMultiPagePdfPreview(
                 }
                 val nextLayout = PdfViewportMath.computePageLayout(
                   pages = activeSession.pages,
-                  viewportWidthPx = viewportWidthPx,
+                  referenceWidthPx = liveRefW,
                   zoom = newZoom,
                   pageGapPx = pageGapPx,
                   verticalPaddingPx = verticalPaddingPx,
@@ -622,6 +807,7 @@ fun ZoomableMultiPagePdfPreview(
                 appliedZoom = newZoom
                 scrollX = clampedX
                 scrollY = clampedY
+                latestOnFitModeChange(PdfFitMode.Custom)
                 latestOnZoomChange(newZoom)
                 event.changes.forEach { it.consume() }
               } else {
@@ -633,7 +819,7 @@ fun ZoomableMultiPagePdfPreview(
                 if (isDragging && pan != Offset.Zero) {
                   val liveLayout = PdfViewportMath.computePageLayout(
                     pages = activeSession.pages,
-                    viewportWidthPx = viewportWidthPx,
+                    referenceWidthPx = refW,
                     zoom = appliedZoom,
                     pageGapPx = pageGapPx,
                     verticalPaddingPx = verticalPaddingPx,
@@ -662,32 +848,44 @@ fun ZoomableMultiPagePdfPreview(
     // Render only visible pages + 1 viewport buffer above/below to keep UI memory bounded.
     val visibleWindowTop = scrollY - viewportHeightPx
     val visibleWindowBottom = scrollY + viewportHeightPx * 2f
+    val visiblePages = contentLayout.pages.filter { pageRect ->
+      pageRect.bottomPx >= visibleWindowTop && pageRect.topPx <= visibleWindowBottom
+    }
 
-    contentLayout.pages.forEach { pageRect ->
-      if (pageRect.bottomPx < visibleWindowTop || pageRect.topPx > visibleWindowBottom) {
-        return@forEach
+    // Measure each page at its exact unclipped zoomed pixel size so zooming never stretches or squishes.
+    Layout(
+      modifier = Modifier.fillMaxSize(),
+      content = {
+        visiblePages.forEach { pageRect ->
+          val pageDim = activeSession.pages[pageRect.pageIndex]
+          androidx.compose.runtime.key("${score.lastCompiledEpochMs}-page-${pageRect.pageIndex}") {
+            PdfScorePageItem(
+              session = activeSession,
+              pageDim = pageDim,
+              scaleMultiplier = scaleMultiplier,
+              invertColors = invertColors,
+              score = score,
+              activeFileName = activeFileName,
+              selectedLine = selectedLine,
+              selectedColumn = selectedColumn,
+              onPointAndClickNote = onPointAndClickNote,
+            )
+          }
+        }
+      },
+    ) { measurables, constraints ->
+      val placeables = measurables.mapIndexed { idx, measurable ->
+        val rect = visiblePages[idx]
+        val wPx = rect.widthPx.roundToInt().coerceAtLeast(1)
+        val hPx = rect.heightPx.roundToInt().coerceAtLeast(1)
+        measurable.measure(Constraints.fixed(wPx, hPx)) to rect
       }
-      val pageDim = activeSession.pages[pageRect.pageIndex]
-      val leftPx = PdfViewportMath.pageLeftPx(pageRect.widthPx, viewportWidthPx, scrollX)
-      val topPx = pageRect.topPx - scrollY
-      val widthDp = with(density) { pageRect.widthPx.toDp() }
-      val heightDp = with(density) { pageRect.heightPx.toDp() }
-
-      androidx.compose.runtime.key("${score.lastCompiledEpochMs}-page-${pageRect.pageIndex}") {
-        PdfScorePageItem(
-          session = activeSession,
-          pageDim = pageDim,
-          scaleMultiplier = scaleMultiplier,
-          invertColors = invertColors,
-          score = score,
-          activeFileName = activeFileName,
-          selectedLine = selectedLine,
-          selectedColumn = selectedColumn,
-          onPointAndClickNote = onPointAndClickNote,
-          modifier = Modifier
-            .offset { IntOffset(leftPx.roundToInt(), topPx.roundToInt()) }
-            .size(widthDp, heightDp),
-        )
+      layout(constraints.maxWidth, constraints.maxHeight) {
+        placeables.forEach { (placeable, rect) ->
+          val leftPx = PdfViewportMath.pageLeftPx(rect.widthPx, viewportWidthPx, scrollX).roundToInt()
+          val topPx = (rect.topPx - scrollY).roundToInt()
+          placeable.placeRelative(leftPx, topPx)
+        }
       }
     }
   }
@@ -749,7 +947,7 @@ private fun PdfScorePageItem(
       Image(
         bitmap = bmp,
         contentDescription = imageDescription,
-        contentScale = ContentScale.FillBounds,
+        contentScale = ContentScale.Fit,
         colorFilter = if (invertColors) DARK_SHEET_MUSIC_COLOR_FILTER else null,
         modifier = Modifier.fillMaxSize(),
       )

@@ -99,6 +99,7 @@ import com.frogpond.editor.data.ThemeMode
 import com.frogpond.editor.model.ScoreNoteBox
 import com.frogpond.editor.model.ScoreProject
 import com.frogpond.editor.model.ScoreTemplate
+import com.frogpond.editor.preview.PdfFitMode
 import com.frogpond.editor.preview.PdfViewportMath
 import com.frogpond.editor.preview.ZoomControlStrip
 import com.frogpond.editor.preview.ZoomableMultiPagePdfPreview
@@ -680,11 +681,22 @@ fun SheetMusicPreviewSupportingPane(
   var midiDurationMs by rememberSaveable(score.id) { mutableIntStateOf(16000) }
   var midiPositionMs by rememberSaveable(score.id) { mutableIntStateOf(0) }
   var zoom by rememberSaveable(score.id) { mutableFloatStateOf(1.0f) }
-  var fitPageNonce by remember { mutableIntStateOf(0) }
+  var fitMode by rememberSaveable(score.id) { mutableStateOf(PdfFitMode.FitWidth) }
+  var fitRequestNonce by remember { mutableIntStateOf(0) }
   var currentPage by rememberSaveable(score.id) { mutableIntStateOf(1) }
   var totalPages by rememberSaveable(score.id) { mutableIntStateOf(0) }
   var exportMenuExpanded by remember { mutableStateOf(false) }
   val invertPaper = isDarkTheme && invertSheetMusicInDarkMode
+
+  fun selectFitWidth() {
+    fitMode = PdfFitMode.FitWidth
+    fitRequestNonce++
+  }
+
+  fun selectFitPage() {
+    fitMode = PdfFitMode.FitPage
+    fitRequestNonce++
+  }
 
   // Real Android MediaPlayer instance for in-app MIDI synthesis playback
   val mediaPlayer = remember(score.id) { MediaPlayer() }
@@ -800,8 +812,13 @@ fun SheetMusicPreviewSupportingPane(
               currentPageOneBased = currentPage,
               totalPages = totalPages,
               zoom = zoom,
-              onZoomChange = { zoom = it },
-              onFitPage = { fitPageNonce++ },
+              fitMode = fitMode,
+              onZoomChange = { nextZoom ->
+                fitMode = PdfFitMode.Custom
+                zoom = nextZoom
+              },
+              onSelectFitWidth = ::selectFitWidth,
+              onSelectFitPage = ::selectFitPage,
               showZoomButtons = showInlineZoomButtons,
               showFitButton = showInlineFitButton,
             )
@@ -830,6 +847,7 @@ fun SheetMusicPreviewSupportingPane(
                     enabled = zoom < PdfViewportMath.MAX_ZOOM - 0.01f,
                     onClick = {
                       exportMenuExpanded = false
+                      fitMode = PdfFitMode.Custom
                       zoom = (zoom + PdfViewportMath.ZOOM_STEP).coerceIn(
                         PdfViewportMath.MIN_ZOOM,
                         PdfViewportMath.MAX_ZOOM,
@@ -841,6 +859,7 @@ fun SheetMusicPreviewSupportingPane(
                     enabled = zoom > PdfViewportMath.MIN_ZOOM + 0.01f,
                     onClick = {
                       exportMenuExpanded = false
+                      fitMode = PdfFitMode.Custom
                       zoom = (zoom - PdfViewportMath.ZOOM_STEP).coerceIn(
                         PdfViewportMath.MIN_ZOOM,
                         PdfViewportMath.MAX_ZOOM,
@@ -851,16 +870,33 @@ fun SheetMusicPreviewSupportingPane(
                     text = { Text("Reset zoom (100%)", style = MaterialTheme.typography.bodyLarge) },
                     onClick = {
                       exportMenuExpanded = false
-                      zoom = 1.0f
+                      selectFitWidth()
                     },
                   )
                 }
                 if (!showInlineFitButton) {
                   DropdownMenuItem(
-                    text = { Text("Fit page", style = MaterialTheme.typography.bodyLarge) },
+                    text = {
+                      Text(
+                        text = if (fitMode == PdfFitMode.FitWidth) "✓ Fit width" else "Fit width",
+                        style = MaterialTheme.typography.bodyLarge,
+                      )
+                    },
                     onClick = {
                       exportMenuExpanded = false
-                      fitPageNonce++
+                      selectFitWidth()
+                    },
+                  )
+                  DropdownMenuItem(
+                    text = {
+                      Text(
+                        text = if (fitMode == PdfFitMode.FitPage) "✓ Fit page" else "Fit page",
+                        style = MaterialTheme.typography.bodyLarge,
+                      )
+                    },
+                    onClick = {
+                      exportMenuExpanded = false
+                      selectFitPage()
                     },
                   )
                 }
@@ -893,8 +929,10 @@ fun SheetMusicPreviewSupportingPane(
           selectedLine = selectedLine,
           selectedColumn = selectedColumn,
           zoom = zoom,
+          fitMode = fitMode,
           onZoomChange = { zoom = it },
-          fitPageRequestNonce = fitPageNonce,
+          onFitModeChange = { fitMode = it },
+          fitRequestNonce = fitRequestNonce,
           invertColors = invertPaper,
           onVisiblePageChanged = { pg, total ->
             currentPage = pg
