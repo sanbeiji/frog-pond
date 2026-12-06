@@ -5,7 +5,7 @@ On tablets and phones, FrogPond’s Workspace currently loses valuable vertical 
 
 ## Guardrails
 - **Editor Real Estate First:** Neither the Editor header nor the PDF preview header may wrap controls onto an extra line when resized; secondary controls progressively overflow into `⋮` as pane width narrows.
-- **Zero-Reflow Navigation in Workspace (Tablet/Wide):** Entering the Workspace hides the permanent rail and exposes a top-left `☰` button that opens navigation as a modal overlay drawer (dismissible via scrim tap or `Esc`) without shifting the split-pane layout; Scores and Settings keep the permanent rail on wide screens, and compact phones keep the existing bottom navigation bar (auto-hidden when the soft keyboard is visible).
+- **Unified Collapsible Navigation (`Navigation.kt`):** Navigation visibility (`isNavVisible`) is global across **Scores**, **Workspace**, and **Settings** and persisted across restarts. On tablets/wide screens, a `‹` toggle collapses the `NavigationRail` across all screens into an inline top-left `›` button; on compact phones, a slim `⌄`/`⌃` bottom strip collapses/restores the `NavigationBar` (while still auto-hiding temporarily when the soft keyboard opens).
 - **Safe Resizable Split Pane:** The draggable divider between Editor and PDF preview is clamped to `25%–75%` and a minimum of `260 dp` per pane so neither side can become unusable; double-tapping the handle snaps back to `50/50`.
 - **Exact Point-and-Click & Bounded Memory Under 2D Zoom/Pan:** Free 2D panning, pinch/button zoom (`50%–300%`), and **Fit page** must preserve sub-pixel-accurate `textedit://` hit-testing and stay within the existing `48 MiB` LRU bitmap cache and single-page pixel cap.
 - **Faithful Paper by Default + Accessible Dark Mode:** Appearance defaults to **System** with explicit **Light** / **Dark** overrides that also sync Android edge-to-edge status/navigation bar icon contrast; sheet music pages render as white paper on a theme-aware backdrop by default, with an opt-in **Invert sheet music in dark mode** toggle in Settings.
@@ -18,7 +18,7 @@ On tablets and phones, FrogPond’s Workspace currently loses valuable vertical 
     - 2D zoom/pan offset clamping, focal-point zoom math, **Fit page** scale calculation, and `PdfHitTester` coordinate mapping under zoomed/panned transforms.
     - `UserPreferences` persistence & default values (`ThemeMode`, `invertSheetMusicInDarkMode`, `autoIndentEnabled`, `autoClosePairsEnabled`, `workspaceSplitRatio`).
 - **Live Emulator Verification (`emulator-5556` Pixel Tablet & `emulator-5554` Phone):**
-  - Tablet Workspace hides the left rail by default, opens/closes the modal navigation drawer cleanly via `☰` / scrim / `Esc`, and keeps Scores/Settings with the standard rail.
+  - Tablet navigation rail collapses/restores consistently across Scores, Workspace, and Settings via `‹` / inline top-left `›` (persisted across restarts); phone bottom bar collapses/restores cleanly via `⌄` / `⌃`.
   - Editor uses Layout A (2 slim top rows + bottom IDE status footer) and PDF preview uses a single-row header; dragging the divider narrow triggers progressive overflow into `⋮` with zero wrapping, and double-tapping resets to `50/50`.
   - Zooming in (`150%–300%`) allows smooth 2D dragging to reach the left/right edges and across pages; **Fit page** shows a full page; tapping a notehead while zoomed & panned still jumps to the exact `Ln:Col`.
   - Toggling **System / Light / Dark** and **Invert sheet music in dark mode** in Settings immediately updates UI, syntax highlighting, status-bar icon contrast, and PDF appearance, and persists across force-stop + relaunch.
@@ -26,20 +26,20 @@ On tablets and phones, FrogPond’s Workspace currently loses valuable vertical 
 ## Proposed Technical Plan
 
 ### 1. Persisted User Preferences & Dark Mode (`UserPreferences.kt`, `MainActivity.kt`, `Theme.kt`, `MainScreen.kt`)
-- [x] Add `UserPreferencesRepository` backed by `SharedPreferences` (`frogpond_preferences`) with `StateFlow<UserPreferencesState>` (`ThemeMode`, `invertSheetMusicInDarkMode`, `autoIndentEnabled`, `autoClosePairsEnabled`, `workspaceSplitRatio`).
+- [x] Add `UserPreferencesRepository` backed by `SharedPreferences` (`frogpond_preferences`) with `StateFlow<UserPreferencesState>` (`ThemeMode`, `invertSheetMusicInDarkMode`, `autoIndentEnabled`, `autoClosePairsEnabled`, `workspaceSplitRatio`, `isNavVisible`).
 - [x] Wire `MainActivity` to apply `FrogPondTheme(darkTheme = effectiveDarkTheme)` and update `enableEdgeToEdge(...)` status/navigation bar icon contrast dynamically.
 - [x] Add **Appearance** card to `SettingsPane` with `System` / `Light` / `Dark` segmented selector and **Invert sheet music in dark mode** switch, and persist editor toggles.
 
-### 2. Tablet Workspace Modal Navigation Drawer (`Navigation.kt`)
-- [x] Hide the permanent `NavigationRail` while `isWideScreen && isWorkspaceActive`, keeping it on Scores & Settings and keeping bottom bar behavior on compact phones.
-- [x] Wrap Workspace in Material 3 `ModalNavigationDrawer` (`gesturesEnabled = isWideScreen && isWorkspaceActive`, closed by default, `Esc` dismisses when open) with `☰` trigger in the Workspace top-left header.
+### 2. Unified Persistent Collapsible Navigation (`Navigation.kt`, `MainScreen.kt`, `WorkspaceEditorPane.kt`)
+- [x] Persist `isNavVisible` globally across **Scores**, **Workspace**, and **Settings** (`Ctrl+B` shortcut supported).
+- [x] On wide screens, add `‹` collapse button at the top of `NavigationRail` and inline top-left `›` restore button (`ShowNavigationButton`) across all three screens when collapsed; on compact phones, add a slim `⌄`/`⌃` toggle bar for the bottom `NavigationBar`.
 
 ### 3. Resizable Split-Pane Workspace Divider (`WorkspaceSplitMath.kt`, `Navigation.kt`)
 - [x] Clamp split ratio (`25%–75%` and `>= 260 dp` per pane) via `WorkspaceSplitMath`.
 - [x] Replace static `VerticalDivider()` with `ResizableSplitDivider` (`20.dp` touch target, hairline + pill grip, horizontal resize hover cursor, root-coordinate drag-to-resize, double-tap reset to `50/50`, persisted across restarts).
 
 ### 4. Compact Editor Chrome & Progressive Overflow (`WorkspaceEditorPane.kt`)
-- [x] Layout A Row 1: `[☰]` + `score.title` + compact Undo/Redo + Preview button + `[⋮]` with progressive width overflow (shortening `Preview` label and folding Undo/Redo into `⋮` at narrow widths).
+- [x] Layout A Row 1: `[›]` (when nav hidden) + `score.title` + compact Undo/Redo + Preview button + `[⋮]` with progressive width overflow (shortening `Preview` label and folding Undo/Redo into `⋮` at narrow widths).
 - [x] Layout A Row 2: single-line horizontally scrollable file tabs (`• main.ly`, `parts/*.ly`, `+ Add part`) + compact `⌨ {}` symbol-bar toggle chip replacing `"Physical keyboard active (show symbols)"`.
 - [x] Move `Ln X, Col Y • <statusBanner>` and `SaveStatusLabel` into a slim IDE-style bottom footer under the editor.
 

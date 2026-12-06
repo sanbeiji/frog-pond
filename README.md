@@ -62,7 +62,7 @@ Building a responsive, self-contained LilyPond IDE on modern Android presents se
 
 - **Custom Multi-Pane Scene Strategies (`Navigation.kt`):** Built on `androidx.navigation3` (`NavDisplay` + `NavigationSuiteScaffold`) using two custom `SceneStrategy` implementations:
   - **`FrogPondListDetailSceneStrategy`:** Displays the Score Library (`44%`) and Project Overview (`56%`) side-by-side when window width reaches `WIDTH_DP_MEDIUM_LOWER_BOUND` (`600.dp`).
-  - **`FrogPondWorkspaceSceneStrategy`:** On wide screens, hides the permanent `NavigationRail` inside the Workspace in favor of a top-left `☰` **`ModalNavigationDrawer`** (`Esc` / scrim dismissible) to reclaim full horizontal space, and pairs the editor and PDF preview with a **`ResizableSplitDivider`** (`25%–75%` and `>= 260 dp` per pane, double-tap to snap back to `50/50`, ratio persisted across restarts).
+  - **`FrogPondWorkspaceSceneStrategy`:** Supports a persistent collapsible navigation layout across **Scores**, **Workspace**, and **Settings** (`‹` / inline top-left `›` on tablets/wide screens; slim `⌄`/`⌃` bottom toggle bar on phones; `Ctrl+B`), and pairs the editor and PDF preview with a **`ResizableSplitDivider`** (`25%–75%` and `>= 260 dp` per pane, double-tap to snap back to `50/50`, ratio persisted across restarts).
 - **Compact Workspace Chrome & Progressive Overflow (`WorkspaceEditorPane.kt`, `MainScreen.kt`):** Uses a slim 2-row top header + bottom IDE status footer (`Ln X, Col Y` + save status) on the editor and a single-row header on the PDF preview; secondary controls (Undo/Redo, `Fit`, zoom buttons) automatically fold into `⋮` as a pane narrows so headers never wrap onto extra lines.
 - **Persisted User Preferences & Dark Mode (`UserPreferences.kt`, `MainActivity.kt`):** Persists **System / Light / Dark** appearance (syncing edge-to-edge system bar icon contrast), **Invert sheet music in dark mode**, editor ergonomics toggles (smart auto-indent & auto-closing pairs), and the tablet split ratio.
 - **Compose 1.13 `MediaQuery`, `Grid`, & `FlexBox`:** `mediaQuery` inspects `KeyboardKind.Physical` and `PointerPrecision.Fine` to adapt pointer hover cursors and swap the touch **Quick-Symbol Toolbar** for a compact `⌨ {}` toggle chip when a physical keyboard is attached.
@@ -94,7 +94,7 @@ Scores follow a consistent `FrogPondScores/<score-slug>/` directory convention (
 FrogPond has completed its **Local-First MVP** and **Workspace UI Polish**, and is now moving into the Post-MVP roadmap (see [`plans/frogpond-design-plan.md`](plans/frogpond-design-plan.md) and [`plans/2026-12-06-workspace-ui-polish-plan.md`](plans/2026-12-06-workspace-ui-polish-plan.md)):
 
 - **Local-First LilyPond Studio MVP (Complete):** Upstream **GNU LilyPond 2.24.4 + Guile 3.0.11 + Cairo 1.18.4** (`arm64-v8a`), multi-page 2D zoom/pan PDF Point-and-Click preview, MIDI playback, clean `-dno-point-and-click` Share/Export, `parts/*.ly` multi-file editing, smart auto-indent & auto-closing pairs, undo/redo, and Android `DocumentsProvider` (`FrogPondScores`) integration with the system Files app.
-- **Workspace UI Polish — Tablet & Phone (Complete):** Modal drawer navigation inside wide-screen Workspaces (`☰`), resizable `25%–75%` (`260 dp` min) split-pane divider with double-tap `50/50` reset, compact Layout A editor headers + bottom IDE status footer, single-row PDF headers with progressive `⋮` overflow, free 2D PDF pan + focal-point zoom + **Fit page**, and persisted **System / Light / Dark** theme with optional dark-mode sheet music inversion.
+- **Workspace UI Polish — Tablet & Phone (Complete):** Unified persistent collapsible navigation across all screens (`‹`/`›` on tablet, `⌄`/`⌃` on phone), resizable `25%–75%` (`260 dp` min) split-pane divider with double-tap `50/50` reset, compact Layout A editor headers + bottom IDE status footer, single-row PDF headers with progressive `⋮` overflow, free 2D PDF pan + focal-point zoom + **Fit page**, and persisted **System / Light / Dark** theme with optional dark-mode sheet music inversion.
 - **Post-MVP Phase 2 — Self-Correcting BYOK AI Composition Assistant (Scaffolded / Next):** Wire `AiAssistantExtraPane` to live Gemini API calls with Android Keystore key storage, range/counterpoint/multimodal orchestration, 3-retry native compile verification, and Diff View.
 - **Post-MVP Phase 3 — `ABI=x86_64` NDK Rollout (Planned):** Run `.github/workflows/lilypond-android.yml` (`stage=lilypond`, `abi=x86_64`) for Intel/AMD Googlebooks and `x86_64` emulators.
 - **Post-MVP Phase 4 — Off-Device Storage, Cloud Sync & Sharing (Planned):** Socratic design + provider-agnostic cloud sync/backup alongside GitHub (`FrogPondScores`).
@@ -111,7 +111,7 @@ frog-pond/
 │       ├── FrogPondApplication.kt
 │       ├── FrogPondFeatureFlags.kt
 │       ├── MainActivity.kt       # Dynamic edge-to-edge & theme mode resolution
-│       ├── Navigation.kt         # Navigation 3 scenes, modal drawer & ResizableSplitDivider
+│       ├── Navigation.kt         # Navigation 3 scenes, collapsible rail/bar & ResizableSplitDivider
 │       ├── NavigationKeys.kt     # Serializable NavKey destinations
 │       ├── data/
 │       │   ├── DataRepository.kt

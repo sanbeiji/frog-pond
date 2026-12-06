@@ -2,44 +2,48 @@ package com.frogpond.editor
 
 import android.content.Intent
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalDrawerSheet
-import androidx.compose.material3.ModalNavigationDrawer
-import androidx.compose.material3.NavigationDrawerItem
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationRail
+import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.PlainTooltip
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TooltipAnchorPosition
 import androidx.compose.material3.TooltipBox
 import androidx.compose.material3.TooltipDefaults
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.material3.adaptive.currentWindowAdaptiveInfoV2
-import androidx.compose.material3.adaptive.navigationsuite.NavigationSuiteScaffold
-import androidx.compose.material3.adaptive.navigationsuite.NavigationSuiteScaffoldDefaults
-import androidx.compose.material3.adaptive.navigationsuite.NavigationSuiteType
-import androidx.compose.material3.adaptive.navigationsuite.rememberNavigationSuiteScaffoldState
-import androidx.compose.material3.rememberDrawerState
 import androidx.compose.material3.rememberTooltipState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -49,7 +53,6 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -113,7 +116,6 @@ import com.frogpond.editor.ui.main.SheetMusicPreviewSupportingPane
 import com.frogpond.editor.ui.main.WorkspaceEditorMainPane
 import com.frogpond.editor.ui.main.WorkspaceSplitMath
 import java.io.File
-import kotlinx.coroutines.launch
 
 /**
  * Custom Navigation 3 [Scene] that displays the Score Library list and Score Overview detail
@@ -488,8 +490,6 @@ fun MainNavigation(
   val scores by viewModel.scores.collectAsStateWithLifecycle()
   val saveStatus by viewModel.saveStatus.collectAsStateWithLifecycle()
   val backStack = rememberNavBackStack(Main)
-  val coroutineScope = rememberCoroutineScope()
-  val drawerState = rememberDrawerState(DrawerValue.Closed)
 
   var selectedScoreId by rememberSaveable { mutableStateOf(scores.firstOrNull()?.id.orEmpty()) }
   var activeEditorFile by rememberSaveable(selectedScoreId) {
@@ -501,7 +501,6 @@ fun MainNavigation(
   var geminiApiKeyConfigured by rememberSaveable { mutableStateOf(true) }
   var gitHubConnected by rememberSaveable { mutableStateOf(true) }
   var statusBanner by rememberSaveable { mutableStateOf("Native compiler ready") }
-  var isNavBarVisible by rememberSaveable { mutableStateOf(true) }
 
   val splitRatioState = remember { mutableFloatStateOf(prefs.workspaceSplitRatio) }
   LaunchedEffect(prefs.workspaceSplitRatio) {
@@ -561,27 +560,10 @@ fun MainNavigation(
     activeKey is WorkspacePreviewKey ||
     activeKey is WorkspaceAiAssistantKey
   val isSettingsActive = activeKey is SettingsDestinationKey
-
-  val hideRailForWorkspace = isWideScreen && isWorkspaceActive
-  val hideBottomBarForIme = !isWideScreen && isImeVisible
-  val scaffoldVisibilityState = rememberNavigationSuiteScaffoldState()
-  val effectiveNavBarVisible = isNavBarVisible && !hideRailForWorkspace && !hideBottomBarForIme
-  LaunchedEffect(effectiveNavBarVisible) {
-    if (effectiveNavBarVisible) {
-      scaffoldVisibilityState.show()
-    } else {
-      scaffoldVisibilityState.hide()
-    }
-  }
-  LaunchedEffect(isWideScreen, isWorkspaceActive) {
-    if ((!isWideScreen || !isWorkspaceActive) && drawerState.isOpen) {
-      drawerState.close()
-    }
-  }
-  val navSuiteLayoutType = if (hideRailForWorkspace || hideBottomBarForIme) {
-    NavigationSuiteType.None
+  val onShowNavigation: (() -> Unit)? = if (isWideScreen && !prefs.isNavVisible) {
+    { userPreferences.setNavVisible(true) }
   } else {
-    NavigationSuiteScaffoldDefaults.navigationSuiteType(windowAdaptiveInfo)
+    null
   }
 
   fun openWorkspaceForScore(scoreId: String, includePreviewPane: Boolean = true) {
@@ -758,200 +740,13 @@ fun MainNavigation(
     )
   }
 
-  ModalNavigationDrawer(
-    drawerState = drawerState,
-    gesturesEnabled = isWideScreen && isWorkspaceActive,
-    drawerContent = {
-      ModalDrawerSheet(modifier = Modifier.width(240.dp)) {
-        Text(
-          text = "FrogPond",
-          style = MaterialTheme.typography.titleMedium,
-          modifier = Modifier.padding(horizontal = 20.dp, vertical = 16.dp),
-        )
-        HorizontalDivider(modifier = Modifier.padding(bottom = 8.dp))
-        NavigationDrawerItem(
-          label = { Text("Scores") },
-          icon = { Text("📚") },
-          selected = !isWorkspaceActive && !isSettingsActive,
-          onClick = {
-            coroutineScope.launch { drawerState.close() }
-            navigateToScores()
-          },
-          modifier = Modifier
-            .padding(horizontal = 12.dp)
-            .pointerHoverIcon(PointerIcon.Hand),
-        )
-        NavigationDrawerItem(
-          label = { Text("Workspace") },
-          icon = { Text("🎼") },
-          selected = isWorkspaceActive,
-          onClick = {
-            coroutineScope.launch { drawerState.close() }
-            navigateToWorkspace()
-          },
-          modifier = Modifier
-            .padding(horizontal = 12.dp)
-            .pointerHoverIcon(PointerIcon.Hand),
-        )
-        NavigationDrawerItem(
-          label = { Text("Settings") },
-          icon = { Text("⚙️") },
-          selected = isSettingsActive,
-          onClick = {
-            coroutineScope.launch { drawerState.close() }
-            navigateToSettings()
-          },
-          modifier = Modifier
-            .padding(horizontal = 12.dp)
-            .pointerHoverIcon(PointerIcon.Hand),
-        )
-      }
-    },
-  ) {
-    NavigationSuiteScaffold(
-      state = scaffoldVisibilityState,
-      layoutType = navSuiteLayoutType,
-      navigationSuiteItems = {
-        item(
-          selected = !isWorkspaceActive && !isSettingsActive,
-          onClick = ::navigateToScores,
-          icon = {
-            TooltipBox(
-              positionProvider = TooltipDefaults.rememberTooltipPositionProvider(
-                positioning = TooltipAnchorPosition.Above,
-              ),
-              tooltip = { PlainTooltip { Text("Score library (Ctrl+1)") } },
-              state = rememberTooltipState(),
-            ) {
-              Text("📚")
-            }
-          },
-          label = { Text("Scores") },
-          modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
-        )
-        item(
-          selected = isWorkspaceActive,
-          onClick = ::navigateToWorkspace,
-          icon = {
-            TooltipBox(
-              positionProvider = TooltipDefaults.rememberTooltipPositionProvider(
-                positioning = TooltipAnchorPosition.Above,
-              ),
-              tooltip = { PlainTooltip { Text("Editor & sheet music workspace (Ctrl+2)") } },
-              state = rememberTooltipState(),
-            ) {
-              Text("🎼")
-            }
-          },
-          label = { Text("Workspace") },
-          modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
-        )
-        item(
-          selected = isSettingsActive,
-          onClick = ::navigateToSettings,
-          icon = {
-            TooltipBox(
-              positionProvider = TooltipDefaults.rememberTooltipPositionProvider(
-                positioning = TooltipAnchorPosition.Above,
-              ),
-              tooltip = {
-                PlainTooltip {
-                  Text(
-                    if (FrogPondFeatureFlags.enableAiAssistant || FrogPondFeatureFlags.enableCloudSync) {
-                      "AI, GitHub & compiler settings (Ctrl+3)"
-                    } else {
-                      "Local studio & editor settings (Ctrl+3)"
-                    },
-                  )
-                }
-              },
-              state = rememberTooltipState(),
-            ) {
-              Text("⚙️")
-            }
-          },
-          label = { Text("Settings") },
-          modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
-        )
-      },
-      modifier = Modifier
-        .fillMaxSize()
-        .focusable()
-        .onPreviewKeyEvent { event ->
-          if (event.type != KeyEventType.KeyDown || event.nativeKeyEvent.repeatCount > 0) {
-            return@onPreviewKeyEvent false
-          }
-          when {
-            event.isCtrlPressed && event.key == Key.One -> {
-              navigateToScores()
-              true
-            }
-            event.isCtrlPressed && event.key == Key.Two -> {
-              navigateToWorkspace()
-              true
-            }
-            event.isCtrlPressed && event.key == Key.Three -> {
-              navigateToSettings()
-              true
-            }
-            event.isCtrlPressed && event.key == Key.N -> {
-              requestCreateScore(ScoreTemplate.SoloPlusPiano, openWorkspaceImmediately = true)
-              true
-            }
-            event.isCtrlPressed && event.key == Key.Enter -> {
-              val targetId = selectedScoreId.takeIf { id -> scores.any { it.id == id } } ?: return@onPreviewKeyEvent false
-              if (backStack.none { it is WorkspacePreviewKey }) {
-                backStack.add(WorkspacePreviewKey(targetId))
-              }
-              viewModel.compileScoreInBackground(targetId) { compiled ->
-                if (compiled != null) {
-                  statusBanner = "Compiled ${compiled.mainFileName} in ${compiled.lastCompileDurationMs} ms"
-                }
-              }
-              true
-            }
-            FrogPondFeatureFlags.enableCloudSync && event.isCtrlPressed && event.isShiftPressed && event.key == Key.G -> {
-              if (isOnline && gitHubConnected) {
-                val committed = viewModel.commitToGitHub(selectedScoreId)
-                statusBanner = "Committed ${committed?.slug ?: selectedScoreId} to FrogPondScores@main (${committed?.lastGitHubCommitSha})"
-              } else {
-                statusBanner = "Cannot commit to GitHub while offline or disconnected"
-              }
-              true
-            }
-            FrogPondFeatureFlags.enableAiAssistant && event.isCtrlPressed && event.key == Key.I -> {
-              if (backStack.any { it is WorkspaceAiAssistantKey }) {
-                backStack.removeAll { it is WorkspaceAiAssistantKey }
-              } else {
-                if (backStack.none { it is WorkspaceEditorKey }) {
-                  openWorkspaceForScore(selectedScoreId, includePreviewPane = true)
-                }
-                backStack.add(WorkspaceAiAssistantKey(selectedScoreId))
-              }
-              true
-            }
-            event.isCtrlPressed && event.key == Key.S -> {
-              viewModel.flushPendingSaves()
-              statusBanner = "Saved to FrogPondScores"
-              true
-            }
-            event.key == Key.Escape -> {
-              when {
-                drawerState.isOpen -> {
-                  coroutineScope.launch { drawerState.close() }
-                  true
-                }
-                backStack.size > 1 -> {
-                  backStack.removeLastOrNull()
-                  true
-                }
-                else -> false
-              }
-            }
-            else -> false
-          }
-        },
-    ) {
+  val settingsTooltip = if (FrogPondFeatureFlags.enableAiAssistant || FrogPondFeatureFlags.enableCloudSync) {
+    "AI, GitHub & compiler settings (Ctrl+3)"
+  } else {
+    "Local studio & editor settings (Ctrl+3)"
+  }
+
+  val navDisplayContent: @Composable () -> Unit = {
     Box(modifier = Modifier.fillMaxSize()) {
       NavDisplay(
         backStack = backStack,
@@ -980,6 +775,7 @@ fun MainNavigation(
               onRenameScore = { score -> scoreToRename = score },
               onDuplicateScore = { score -> handleDuplicateScore(score, openWorkspace = false) },
               onDeleteScore = { score -> scoreToDelete = score },
+              onShowNavigation = onShowNavigation,
               viewModel = viewModel,
             )
           }
@@ -1115,11 +911,7 @@ fun MainNavigation(
               autoClosePairsEnabled = prefs.autoClosePairsEnabled,
               isCompactScreen = !isWideScreen,
               isImeVisible = isImeVisible,
-              onOpenNavigationDrawer = if (isWideScreen) {
-                { coroutineScope.launch { drawerState.open() } }
-              } else {
-                null
-              },
+              onShowNavigation = onShowNavigation,
             )
           }
 
@@ -1242,11 +1034,261 @@ fun MainNavigation(
                   statusBanner = "Refreshed FrogPondScores from local storage"
                 }
               },
+              onShowNavigation = onShowNavigation,
             )
           }
         },
       )
     }
   }
+
+  val navItems = listOf(
+    NavDestinationItem(
+      label = "Scores",
+      emoji = "📚",
+      tooltip = "Score library (Ctrl+1)",
+      selected = !isWorkspaceActive && !isSettingsActive,
+      onClick = ::navigateToScores,
+    ),
+    NavDestinationItem(
+      label = "Workspace",
+      emoji = "🎼",
+      tooltip = "Editor & sheet music workspace (Ctrl+2)",
+      selected = isWorkspaceActive,
+      onClick = ::navigateToWorkspace,
+    ),
+    NavDestinationItem(
+      label = "Settings",
+      emoji = "⚙️",
+      tooltip = settingsTooltip,
+      selected = isSettingsActive,
+      onClick = ::navigateToSettings,
+    ),
+  )
+
+  Box(
+    modifier = Modifier
+      .fillMaxSize()
+      .focusable()
+      .onPreviewKeyEvent { event ->
+        if (event.type != KeyEventType.KeyDown || event.nativeKeyEvent.repeatCount > 0) {
+          return@onPreviewKeyEvent false
+        }
+        when {
+          event.isCtrlPressed && event.key == Key.B -> {
+            userPreferences.setNavVisible(!prefs.isNavVisible)
+            true
+          }
+          event.isCtrlPressed && event.key == Key.One -> {
+            navigateToScores()
+            true
+          }
+          event.isCtrlPressed && event.key == Key.Two -> {
+            navigateToWorkspace()
+            true
+          }
+          event.isCtrlPressed && event.key == Key.Three -> {
+            navigateToSettings()
+            true
+          }
+          event.isCtrlPressed && event.key == Key.N -> {
+            requestCreateScore(ScoreTemplate.SoloPlusPiano, openWorkspaceImmediately = true)
+            true
+          }
+          event.isCtrlPressed && event.key == Key.Enter -> {
+            val targetId = selectedScoreId.takeIf { id -> scores.any { it.id == id } } ?: return@onPreviewKeyEvent false
+            if (backStack.none { it is WorkspacePreviewKey }) {
+              backStack.add(WorkspacePreviewKey(targetId))
+            }
+            viewModel.compileScoreInBackground(targetId) { compiled ->
+              if (compiled != null) {
+                statusBanner = "Compiled ${compiled.mainFileName} in ${compiled.lastCompileDurationMs} ms"
+              }
+            }
+            true
+          }
+          FrogPondFeatureFlags.enableCloudSync && event.isCtrlPressed && event.isShiftPressed && event.key == Key.G -> {
+            if (isOnline && gitHubConnected) {
+              val committed = viewModel.commitToGitHub(selectedScoreId)
+              statusBanner = "Committed ${committed?.slug ?: selectedScoreId} to FrogPondScores@main (${committed?.lastGitHubCommitSha})"
+            } else {
+              statusBanner = "Cannot commit to GitHub while offline or disconnected"
+            }
+            true
+          }
+          FrogPondFeatureFlags.enableAiAssistant && event.isCtrlPressed && event.key == Key.I -> {
+            if (backStack.any { it is WorkspaceAiAssistantKey }) {
+              backStack.removeAll { it is WorkspaceAiAssistantKey }
+            } else {
+              if (backStack.none { it is WorkspaceEditorKey }) {
+                openWorkspaceForScore(selectedScoreId, includePreviewPane = true)
+              }
+              backStack.add(WorkspaceAiAssistantKey(selectedScoreId))
+            }
+            true
+          }
+          event.isCtrlPressed && event.key == Key.S -> {
+            viewModel.flushPendingSaves()
+            statusBanner = "Saved to FrogPondScores"
+            true
+          }
+          event.key == Key.Escape -> {
+            if (backStack.size > 1) {
+              backStack.removeLastOrNull()
+              true
+            } else {
+              false
+            }
+          }
+          else -> false
+        }
+      },
+  ) {
+    if (isWideScreen) {
+      Row(modifier = Modifier.fillMaxSize()) {
+        AnimatedVisibility(visible = prefs.isNavVisible) {
+          Row(modifier = Modifier.fillMaxHeight()) {
+            NavigationRail(
+              header = {
+                TooltipBox(
+                  positionProvider = TooltipDefaults.rememberTooltipPositionProvider(
+                    positioning = TooltipAnchorPosition.Below,
+                  ),
+                  tooltip = { PlainTooltip { Text("Hide navigation (Ctrl+B)") } },
+                  state = rememberTooltipState(),
+                ) {
+                  OutlinedButton(
+                    onClick = { userPreferences.setNavVisible(false) },
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                    modifier = Modifier
+                      .padding(top = 4.dp)
+                      .defaultMinSize(minWidth = 32.dp, minHeight = 30.dp)
+                      .height(30.dp)
+                      .semantics { contentDescription = "Hide navigation" }
+                      .pointerHoverIcon(PointerIcon.Hand),
+                  ) {
+                    Text("‹", style = MaterialTheme.typography.titleMedium)
+                  }
+                }
+              },
+            ) {
+              navItems.forEach { dest ->
+                NavigationRailItem(
+                  selected = dest.selected,
+                  onClick = dest.onClick,
+                  icon = {
+                    TooltipBox(
+                      positionProvider = TooltipDefaults.rememberTooltipPositionProvider(
+                        positioning = TooltipAnchorPosition.Above,
+                      ),
+                      tooltip = { PlainTooltip { Text(dest.tooltip) } },
+                      state = rememberTooltipState(),
+                    ) {
+                      Text(dest.emoji)
+                    }
+                  },
+                  label = { Text(dest.label) },
+                  modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
+                )
+              }
+            }
+            VerticalDivider()
+          }
+        }
+        Box(
+          modifier = Modifier
+            .weight(1f)
+            .fillMaxHeight(),
+        ) {
+          navDisplayContent()
+        }
+      }
+    } else {
+      Column(modifier = Modifier.fillMaxSize()) {
+        Box(
+          modifier = Modifier
+            .weight(1f)
+            .fillMaxWidth(),
+        ) {
+          navDisplayContent()
+        }
+        if (!isImeVisible) {
+          if (prefs.isNavVisible) {
+            Surface(
+              color = MaterialTheme.colorScheme.surfaceContainer,
+              modifier = Modifier
+                .fillMaxWidth()
+                .clickable { userPreferences.setNavVisible(false) }
+                .semantics { contentDescription = "Hide navigation" }
+                .pointerHoverIcon(PointerIcon.Hand),
+            ) {
+              Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                HorizontalDivider()
+                Box(
+                  contentAlignment = Alignment.Center,
+                  modifier = Modifier
+                    .fillMaxWidth()
+                    .height(22.dp),
+                ) {
+                  Text(
+                    text = "⌄",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                  )
+                }
+              }
+            }
+            NavigationBar {
+              navItems.forEach { dest ->
+                NavigationBarItem(
+                  selected = dest.selected,
+                  onClick = dest.onClick,
+                  icon = { Text(dest.emoji) },
+                  label = { Text(dest.label) },
+                  modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
+                )
+              }
+            }
+          } else {
+            Surface(
+              color = MaterialTheme.colorScheme.surfaceContainer,
+              modifier = Modifier
+                .fillMaxWidth()
+                .clickable { userPreferences.setNavVisible(true) }
+                .semantics { contentDescription = "Show navigation" }
+                .pointerHoverIcon(PointerIcon.Hand),
+            ) {
+              Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                modifier = Modifier.navigationBarsPadding(),
+              ) {
+                HorizontalDivider()
+                Box(
+                  contentAlignment = Alignment.Center,
+                  modifier = Modifier
+                    .fillMaxWidth()
+                    .height(26.dp),
+                ) {
+                  Text(
+                    text = "⌃",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                  )
+                }
+              }
+            }
+          }
+        }
+      }
+    }
   }
 }
+
+private data class NavDestinationItem(
+  val label: String,
+  val emoji: String,
+  val tooltip: String,
+  val selected: Boolean,
+  val onClick: () -> Unit,
+)

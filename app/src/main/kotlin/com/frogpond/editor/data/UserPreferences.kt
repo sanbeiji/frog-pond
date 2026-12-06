@@ -19,6 +19,7 @@ data class UserPreferencesState(
   val autoIndentEnabled: Boolean = true,
   val autoClosePairsEnabled: Boolean = true,
   val workspaceSplitRatio: Float = DEFAULT_SPLIT_RATIO,
+  val isNavVisible: Boolean = true,
 ) {
   companion object {
     const val MIN_SPLIT_RATIO = 0.25f
@@ -79,12 +80,14 @@ class UserPreferencesRepository(
     val autoClose = store.getBoolean(KEY_AUTO_CLOSE_PAIRS, true)
     val rawSplit = store.getFloat(KEY_WORKSPACE_SPLIT_RATIO, UserPreferencesState.DEFAULT_SPLIT_RATIO)
     val splitRatio = clampSplitRatio(rawSplit)
+    val navVisible = store.getBoolean(KEY_NAV_VISIBLE, true)
     return UserPreferencesState(
       themeMode = themeMode,
       invertSheetMusicInDarkMode = invertSheetMusic,
       autoIndentEnabled = autoIndent,
       autoClosePairsEnabled = autoClose,
       workspaceSplitRatio = splitRatio,
+      isNavVisible = navVisible,
     )
   }
 
@@ -114,6 +117,11 @@ class UserPreferencesRepository(
     _state.update { it.copy(workspaceSplitRatio = clamped) }
   }
 
+  fun setNavVisible(visible: Boolean) {
+    store.putBoolean(KEY_NAV_VISIBLE, visible)
+    _state.update { it.copy(isNavVisible = visible) }
+  }
+
   private fun clampSplitRatio(raw: Float): Float {
     if (!raw.isFinite()) return UserPreferencesState.DEFAULT_SPLIT_RATIO
     return raw.coerceIn(
@@ -128,5 +136,6 @@ class UserPreferencesRepository(
     private const val KEY_AUTO_INDENT = "auto_indent_enabled"
     private const val KEY_AUTO_CLOSE_PAIRS = "auto_close_pairs_enabled"
     private const val KEY_WORKSPACE_SPLIT_RATIO = "workspace_split_ratio"
+    private const val KEY_NAV_VISIBLE = "is_nav_visible"
   }
 }

@@ -29,6 +29,7 @@ class UserPreferencesTest {
     assertTrue(state.autoIndentEnabled)
     assertTrue(state.autoClosePairsEnabled)
     assertEquals(0.50f, state.workspaceSplitRatio, 0.001f)
+    assertTrue(state.isNavVisible)
   }
 
   @Test
@@ -40,6 +41,7 @@ class UserPreferencesTest {
     repo1.setAutoIndentEnabled(false)
     repo1.setAutoClosePairsEnabled(false)
     repo1.setWorkspaceSplitRatio(0.95f) // should clamp to 0.75f
+    repo1.setNavVisible(false)
 
     val repo2 = UserPreferencesRepository(store)
     val reloaded = repo2.state.value
@@ -48,5 +50,6 @@ class UserPreferencesTest {
     assertFalse(reloaded.autoIndentEnabled)
     assertFalse(reloaded.autoClosePairsEnabled)
     assertEquals(0.75f, reloaded.workspaceSplitRatio, 0.001f)
+    assertFalse(reloaded.isNavVisible)
   }
 }

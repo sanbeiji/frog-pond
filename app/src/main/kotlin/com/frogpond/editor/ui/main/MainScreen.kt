@@ -117,6 +117,34 @@ private enum class TabletopPreviewArea {
   MidiAndDiagnostics,
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun ShowNavigationButton(
+  onClick: () -> Unit,
+  modifier: Modifier = Modifier,
+) {
+  TooltipBox(
+    positionProvider = TooltipDefaults.rememberTooltipPositionProvider(
+      positioning = TooltipAnchorPosition.Below,
+    ),
+    tooltip = { PlainTooltip { Text("Show navigation (Ctrl+B)") } },
+    state = rememberTooltipState(),
+  ) {
+    OutlinedButton(
+      onClick = onClick,
+      border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+      contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+      modifier = modifier
+        .defaultMinSize(minWidth = 32.dp, minHeight = 30.dp)
+        .height(30.dp)
+        .semantics { contentDescription = "Show navigation" }
+        .pointerHoverIcon(PointerIcon.Hand),
+    ) {
+      Text("›", style = MaterialTheme.typography.titleMedium)
+    }
+  }
+}
+
 @Composable
 fun MainScreen(
   onItemClick: (NavKey) -> Unit,
@@ -126,6 +154,7 @@ fun MainScreen(
   onRenameScore: (ScoreProject) -> Unit = {},
   onDuplicateScore: (ScoreProject) -> Unit = {},
   onDeleteScore: (ScoreProject) -> Unit = {},
+  onShowNavigation: (() -> Unit)? = null,
   viewModel: MainScreenViewModel = viewModel { MainScreenViewModel(DefaultDataRepository()) },
 ) {
   val scores by viewModel.scores.collectAsStateWithLifecycle()
@@ -139,6 +168,7 @@ fun MainScreen(
     onRenameScore = onRenameScore,
     onDuplicateScore = onDuplicateScore,
     onDeleteScore = onDeleteScore,
+    onShowNavigation = onShowNavigation,
     modifier = modifier,
   )
 }
@@ -155,6 +185,7 @@ internal fun ScoreLibraryListPane(
   onRenameScore: (ScoreProject) -> Unit = {},
   onDuplicateScore: (ScoreProject) -> Unit = {},
   onDeleteScore: (ScoreProject) -> Unit = {},
+  onShowNavigation: (() -> Unit)? = null,
   initiallyShowTemplates: Boolean = true,
   modifier: Modifier = Modifier,
 ) {
@@ -185,11 +216,21 @@ internal fun ScoreLibraryListPane(
         modifier = Modifier.padding(top = 12.dp, bottom = 4.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
       ) {
-        CollapsibleSectionHeader(
-          title = "Starter templates",
-          expanded = showStarterTemplates,
-          onToggle = { showStarterTemplates = !showStarterTemplates },
-        )
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+          if (onShowNavigation != null) {
+            ShowNavigationButton(onClick = onShowNavigation)
+          }
+          CollapsibleSectionHeader(
+            title = "Starter templates",
+            expanded = showStarterTemplates,
+            onToggle = { showStarterTemplates = !showStarterTemplates },
+            modifier = Modifier.weight(1f),
+          )
+        }
         AnimatedVisibility(visible = showStarterTemplates) {
           // Non-lazy adaptive 6-item Grid using Compose 1.13 ExperimentalGridApi
           Grid(
@@ -1202,6 +1243,7 @@ fun SettingsPane(
   onAutoClosePairsToggle: (Boolean) -> Unit = {},
   scoresRootPath: String? = null,
   onRefreshScoresFromDisk: () -> Unit = {},
+  onShowNavigation: (() -> Unit)? = null,
   modifier: Modifier = Modifier,
 ) {
   var geminiKeyInput by rememberSaveable { mutableStateOf("AIzaSy••••••••••••••") }
@@ -1216,10 +1258,20 @@ fun SettingsPane(
       .padding(24.dp),
     verticalArrangement = Arrangement.spacedBy(16.dp),
   ) {
-    Text(
-      text = "Local studio settings",
-      style = MaterialTheme.typography.headlineSmall,
-    )
+    Row(
+      modifier = Modifier.fillMaxWidth(),
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+      if (onShowNavigation != null) {
+        ShowNavigationButton(onClick = onShowNavigation)
+      }
+      Text(
+        text = "Local studio settings",
+        style = MaterialTheme.typography.headlineSmall,
+        modifier = Modifier.weight(1f),
+      )
+    }
 
     OutlinedCard(modifier = Modifier.fillMaxWidth()) {
       Column(

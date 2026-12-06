@@ -113,7 +113,7 @@ fun WorkspaceEditorMainPane(
   autoClosePairsEnabled: Boolean = true,
   isCompactScreen: Boolean = false,
   isImeVisible: Boolean = false,
-  onOpenNavigationDrawer: (() -> Unit)? = null,
+  onShowNavigation: (() -> Unit)? = null,
   modifier: Modifier = Modifier,
 ) {
   val hasPhysicalKeyboard = mediaQuery { keyboardKind == UiMediaScope.KeyboardKind.Physical }
@@ -253,27 +253,8 @@ fun WorkspaceEditorMainPane(
         horizontalArrangement = Arrangement.spacedBy(6.dp),
         modifier = Modifier.fillMaxWidth(),
       ) {
-        if (onOpenNavigationDrawer != null) {
-          TooltipBox(
-            positionProvider = TooltipDefaults.rememberTooltipPositionProvider(
-              positioning = TooltipAnchorPosition.Below,
-            ),
-            tooltip = { PlainTooltip { Text("Open navigation menu") } },
-            state = rememberTooltipState(),
-          ) {
-            OutlinedButton(
-              onClick = onOpenNavigationDrawer,
-              border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-              contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
-              modifier = Modifier
-                .defaultMinSize(minWidth = 32.dp, minHeight = 30.dp)
-                .height(30.dp)
-                .semantics { contentDescription = "Open navigation menu" }
-                .pointerHoverIcon(PointerIcon.Hand),
-            ) {
-              Text("☰", style = MaterialTheme.typography.titleSmall)
-            }
-          }
+        if (onShowNavigation != null) {
+          ShowNavigationButton(onClick = onShowNavigation)
         }
 
         Text(
