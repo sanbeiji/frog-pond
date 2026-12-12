@@ -1,5 +1,7 @@
 package com.frogpond.editor.editor
 
+import android.text.InputType
+import android.view.inputmethod.EditorInfo
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.border
@@ -30,6 +32,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
@@ -39,7 +43,10 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.InterceptPlatformTextInput
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.PlatformTextInputInterceptor
+import androidx.compose.ui.platform.PlatformTextInputMethodRequest
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextRange
@@ -421,23 +428,71 @@ fun LilyPondCodeEditor(
         }
       }
 
-      BasicTextField(
-        state = state.textFieldState,
-        textStyle = textStyle,
-        cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-        inputTransformation = inputTransformation,
-        outputTransformation = transformation,
-        onTextLayout = { getLayout -> layout = getLayout() },
-        keyboardOptions = KeyboardOptions(
-          capitalization = KeyboardCapitalization.None,
-          autoCorrectEnabled = false,
-        ),
-        modifier = Modifier
-          .weight(1f)
-          .heightIn(min = with(density) { viewportHeightPx.toDp() })
-          .padding(end = 8.dp)
-          .pointerHoverIcon(PointerIcon.Text),
-      )
+      RawCodeEditorInput(modifier = Modifier.weight(1f)) {
+        BasicTextField(
+          state = state.textFieldState,
+          textStyle = textStyle,
+          cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+          inputTransformation = inputTransformation,
+          outputTransformation = transformation,
+          onTextLayout = { getLayout -> layout = getLayout() },
+          keyboardOptions = KeyboardOptions(
+            capitalization = KeyboardCapitalization.None,
+            autoCorrectEnabled = false,
+          ),
+          modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = with(density) { viewportHeightPx.toDp() })
+            .padding(end = 8.dp)
+            .pointerHoverIcon(PointerIcon.Text),
+        )
+      }
     }
   }
 }
+
+/**
+ * Overrides the platform [EditorInfo] requested by Compose [BasicTextField] so soft keyboards
+ * (such as Gboard) treat LilyPond source as literal ASCII tokens rather than natural language.
+ */
+@OptIn(ExperimentalComposeUiApi::class)
+@Composable
+private fun RawCodeEditorInput(
+  modifier: Modifier = Modifier,
+  content: @Composable () -> Unit,
+) {
+  val interceptor = remember {
+    PlatformTextInputInterceptor { request, nextHandler ->
+      nextHandler.startInputMethod(
+        PlatformTextInputMethodRequest { outAttributes ->
+          request.createInputConnection(outAttributes).also {
+            outAttributes.inputType = applyRawCodeEditorInputType(outAttributes.inputType)
+            outAttributes.imeOptions = applyRawCodeEditorImeOptions(outAttributes.imeOptions)
+          }
+        },
+      )
+    }
+  }
+  Box(modifier = modifier) {
+    InterceptPlatformTextInput(interceptor = interceptor, content = content)
+  }
+}
+
+internal fun applyRawCodeEditorInputType(inputType: Int): Int {
+  val strippedFlags =
+    InputType.TYPE_TEXT_FLAG_AUTO_CORRECT or
+      InputType.TYPE_TEXT_FLAG_AUTO_COMPLETE or
+      InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS or
+      InputType.TYPE_TEXT_FLAG_CAP_WORDS or
+      InputType.TYPE_TEXT_FLAG_CAP_SENTENCES or
+      InputType.TYPE_MASK_VARIATION
+  val preservedFlags = inputType and strippedFlags.inv()
+  return preservedFlags or
+    InputType.TYPE_CLASS_TEXT or
+    InputType.TYPE_TEXT_FLAG_MULTI_LINE or
+    InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS or
+    InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
+}
+
+internal fun applyRawCodeEditorImeOptions(imeOptions: Int): Int =
+  imeOptions or EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
